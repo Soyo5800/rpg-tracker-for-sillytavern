@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { resolveSillyTavernAvatarUrl } from '../core/AvatarResolver';
+import { getRPGContext } from '../core/StateHelpers';
 
 export async function savePresetToSillyTavernCard(avatarFile, presetData) {
   if (!avatarFile) return false;
 
-  const context = window.SillyTavern?.getContext?.() || {};
+  const context = getRPGContext() || {};
   const globalCharacters = Array.isArray(window.characters)
     ? window.characters
     : (Array.isArray(context.characters) ? context.characters : []);
@@ -107,7 +108,7 @@ export default function CardSyncComponent({ onSync, isSynced }) {
   }, []);
 
   const handleOpenDropdown = () => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     const list = [];
 
     const allCharacters = Array.isArray(context.characters)

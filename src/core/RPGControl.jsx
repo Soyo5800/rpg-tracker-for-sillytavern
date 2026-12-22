@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { defensiveMerge, sanitizeTrackerData, remapAssociatedMetadata } from './JSONTracker';
 import { getInitialTrackerData, getDefaultPromptSettings, DEFAULT_SETTINGS } from './PromptSchema';
-import { setNestedValue } from './StateHelpers';
+import { setNestedValue, getRPGContext } from './StateHelpers';
 import { hydrateCharacterMetadata, buildCharacterSpriteUrl, normalizeCropOffset, extractVisualMetadata } from './AvatarResolver';
 
 const RPGContext = createContext(null);
@@ -16,7 +16,7 @@ function mergeAndHydrateTrackerData(incomingData, settings, baseData = null) {
   const sanitized = sanitizeTrackerData(merged);
   const protectedData = window.RPGBridge?.applyChatLocks ? window.RPGBridge.applyChatLocks(sanitized) : sanitized;
 
-  const context = window.SillyTavern?.getContext?.() || {};
+  const context = getRPGContext() || {};
   if (Array.isArray(protectedData.characters)) {
     hydrateCharacterMetadata(protectedData.characters, context, settings);
   }
@@ -37,11 +37,16 @@ export function RPGControlProvider({ children }) {
     return fromBridge || getDefaultPromptSettings();
   });
 
+  const [wiTriggers, setWiTriggers] = useState(() => {
+    const fromBridge = window.RPGBridge?.getChatWiTriggers?.();
+    return Array.isArray(fromBridge) ? fromBridge : [];
+  });
+
   const [isChatConnected, setIsChatConnected] = useState(false);
   const [activeVisualCharId, setActiveVisualCharId] = useState(null);
 
   const [customAvatars, setCustomAvatars] = useState(() => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     return context.chatMetadata?.rpgCustomAvatars || {};
   });
 
@@ -224,6 +229,17 @@ export function RPGControlProvider({ children }) {
     });
   }, []);
 
+  const updateWiTriggers = useCallback((nextTriggers) => {
+    const safeList = Array.isArray(nextTriggers) ? nextTriggers : [];
+    setWiTriggers(safeList);
+    if (window.RPGBridge) {
+      window.RPGBridge.currentWiTriggers = safeList;
+      if (typeof window.RPGBridge.saveChatWiTriggers === 'function') {
+        window.RPGBridge.saveChatWiTriggers(safeList);
+      }
+    }
+  }, []);
+
   const updateTrackerData = useCallback((newTrackerData) => {
     setTrackerData((prev) => {
       const updated = sanitizeTrackerData({ ...prev, ...newTrackerData });
@@ -233,7 +249,7 @@ export function RPGControlProvider({ children }) {
   }, [saveTrackerDataToST]);
 
   const removeCharacterSync = useCallback((charIdOrIds) => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     const chatId = context.chatId;
     if (!chatId || !settingsRef.current?.characterSyncs?.[chatId]) return;
 
@@ -273,7 +289,7 @@ export function RPGControlProvider({ children }) {
   }, [saveSettingsToST]);
 
   const pruneCharacterSyncs = useCallback((activeCharIds) => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     const chatId = context.chatId;
     if (!chatId || !settingsRef.current?.characterSyncs?.[chatId]) return;
 
@@ -311,7 +327,7 @@ export function RPGControlProvider({ children }) {
   }, [saveSettingsToST]);
 
   const pruneCustomAvatars = useCallback((activeCharIds) => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     if (!context.chatMetadata?.rpgCustomAvatars) return;
 
     const validSet = new Set(activeCharIds);
@@ -341,7 +357,7 @@ export function RPGControlProvider({ children }) {
 
     setActiveVisualCharId(prev => (prev && idMap[prev]) ? idMap[prev] : prev);
 
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     const chatId = context.chatId;
     const currentLocks = context.chatMetadata?.['rpgTrackerLocks'];
     const currentCustom = context.chatMetadata?.['rpgCustomAvatars'];
@@ -396,7 +412,7 @@ export function RPGControlProvider({ children }) {
   }, [saveTrackerDataToST]);
 
   const syncCharacterToCard = useCallback((charId, target) => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     const chatId = context.chatId;
     if (!chatId) return;
 
@@ -553,7 +569,7 @@ export function RPGControlProvider({ children }) {
   }, []);
 
   const updateCustomAvatar = useCallback((charId, avatarData) => {
-    const context = window.SillyTavern?.getContext?.() || {};
+    const context = getRPGContext() || {};
     if (!context.chatMetadata) context.chatMetadata = {};
     if (!context.chatMetadata.rpgCustomAvatars) context.chatMetadata.rpgCustomAvatars = {};
 
@@ -623,8 +639,12 @@ export function RPGControlProvider({ children }) {
       }
     };
 
+    bridge.syncWiTriggers = (stTriggers) => {
+      setWiTriggers(Array.isArray(stTriggers) ? stTriggers : []);
+    };
+
     bridge.syncChatData = (stChatData, stPromptSettings = null) => {
-      const context = window.SillyTavern?.getContext?.() || {};
+      const context = getRPGContext() || {};
       if (context.chatMetadata?.rpgCustomAvatars) {
         setCustomAvatars({ ...context.chatMetadata.rpgCustomAvatars });
       } else {
@@ -669,13 +689,14 @@ export function RPGControlProvider({ children }) {
       setTrackerData(() => {
         const defaultData = getDefaultTrackerData();
         const cleanDefault = sanitizeTrackerData(defaultData);
-        const context = window.SillyTavern?.getContext?.() || {};
+        const context = getRPGContext() || {};
         if (Array.isArray(cleanDefault.characters)) {
           hydrateCharacterMetadata(cleanDefault.characters, context, settingsRef.current);
         }
         return cleanDefault;
       });
       setPromptSettings(getDefaultPromptSettings());
+      setWiTriggers([]);
       setActiveVisualCharId(null);
       setCustomAvatars({});
     };
@@ -706,6 +727,7 @@ export function RPGControlProvider({ children }) {
     settings,
     trackerData,
     promptSettings,
+    wiTriggers,
     isChatConnected,
     activeVisualCharId,
     setActiveVisualCharId,
@@ -724,6 +746,7 @@ export function RPGControlProvider({ children }) {
     updateSettings,
     updateTrackerData,
     updatePromptSettings,
+    updateWiTriggers,
     patchCharacterField,
     patchWorldField,
     syncCharacterToCard

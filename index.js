@@ -45,7 +45,7 @@ if (window.RPG_TRACKER_INITIALIZED) {
                 if (!isChecked) {
                     $('#rpg-message-card-styles').remove();
                     $('.rpg-msg-card-container, .rpg-snapshot-btn').remove();
-                    clearAllExtensionPrompts(extensionName);
+                    clearAllExtensionPrompts(extensionName, { includeWiTriggers: true });
                 }
 
                 if (window.RPGBridge && typeof window.RPGBridge.syncSettings === 'function') {

@@ -82,6 +82,14 @@
   color: var(--rpg-text);
 }
 
+.collapsibleHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
 .eventsList {
   display: flex;
   flex-direction: column;

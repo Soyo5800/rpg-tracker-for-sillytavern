@@ -27,3 +27,15 @@ export function setNestedValue(obj, pathArray, value) {
     current[pathArray[pathArray.length - 1]] = value;
     return cloned;
 }
+
+/**
+ * Returns SillyTavern context enriched with user_avatar via RPGBridge
+ * without monkey-patching global window.SillyTavern.getContext for other extensions.
+ */
+export function getRPGContext() {
+    if (typeof window === 'undefined') return null;
+    if (typeof window.RPGBridge?.getContext === 'function') {
+        return window.RPGBridge.getContext();
+    }
+    return window.SillyTavern?.getContext?.() || null;
+}

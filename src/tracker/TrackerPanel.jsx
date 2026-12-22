@@ -28,6 +28,7 @@ export default function TrackerPanel() {
   const [assetManagerCharId, setAssetManagerCharId] = useState(null);
   const [showPromptEditor, setShowPromptEditor] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
 
   const isPanelOpen = settings.isPanelOpen || false;
   const panelPosition = settings.panelPosition === 'right' ? 'right' : 'left';
@@ -41,15 +42,20 @@ export default function TrackerPanel() {
   };
 
   const handleManualUpdateClick = async () => {
+    if (isUpdating) return;
     if (!isChatConnected) {
       alert("Not connected to a chat room. Please connect to a chat room to use this feature.");
       return;
     }
     if (window.RPGBridge && typeof window.RPGBridge.triggerManualUpdate === 'function') {
+      setIsUpdating(true);
       try {
         await window.RPGBridge.triggerManualUpdate();
       } catch (e) {
         console.error('[RPG Tracker] Manual update failed:', e);
+        alert(`Manual update failed: ${e?.message || e}`);
+      } finally {
+        setIsUpdating(false);
       }
     }
   };
@@ -87,10 +93,11 @@ export default function TrackerPanel() {
                 type="button"
                 className={`rpg-btn ${styles.headerBtn}`}
                 onClick={handleManualUpdateClick}
+                disabled={isUpdating}
                 title="Trigger Manual Status Update"
               >
                 <PlayIcon className={styles.headerBtnIcon} />
-                <span>Update</span>
+                <span>{isUpdating ? 'Updating...' : 'Update'}</span>
               </button>
               {/* Roll button for combat & dice checks will be placed here */}
             </div>

@@ -7,6 +7,7 @@ const WORLD_FIELDS = ['date', 'time', 'weather', 'location'];
 
 export const CHAT_LOCKS_KEY = 'rpgTrackerLocks';
 export const CHAT_PROMPTS_KEY = 'rpgPromptSettings';
+export const CHAT_WI_TRIGGERS_KEY = 'rpgWiTriggers';
 
 /**
  * Generates a unique key identifying the current active chat session.
@@ -297,6 +298,44 @@ export function createChatPromptStore(getContext) {
         context.chatMetadata[CHAT_PROMPTS_KEY] = cleanSettings;
         Promise.resolve(context.saveMetadata?.()).catch(error => {
             console.error('[RPG Tracker] Could not save chat prompt settings:', error);
+        });
+    }
+
+    return { get, save };
+}
+
+function normalizeWiTriggerList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter(item => item && typeof item === 'object')
+        .map((item, idx) => ({
+            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `wi_${Date.now()}_${idx}`,
+            enabled: Boolean(item.enabled),
+            keywords: typeof item.keywords === 'string' ? item.keywords : ''
+        }));
+}
+
+/**
+ * Manages persistent storage of per-chat World Info scan trigger items within chat metadata.
+ */
+export function createChatWiTriggersStore(getContext) {
+    function get(expectedKey = getChatKey(getContext())) {
+        const context = getContext();
+        if (!expectedKey || getChatKey(context) !== expectedKey || !context?.chatMetadata) return [];
+        const saved = context.chatMetadata[CHAT_WI_TRIGGERS_KEY];
+        return normalizeWiTriggerList(saved);
+    }
+
+    function save(triggers, expectedKey = getChatKey(getContext())) {
+        const context = getContext();
+        if (!expectedKey || getChatKey(context) !== expectedKey || !context?.chatMetadata) return;
+
+        const cleanList = normalizeWiTriggerList(triggers);
+        if (JSON.stringify(context.chatMetadata[CHAT_WI_TRIGGERS_KEY]) === JSON.stringify(cleanList)) return;
+
+        context.chatMetadata[CHAT_WI_TRIGGERS_KEY] = cleanList;
+        Promise.resolve(context.saveMetadata?.()).catch(error => {
+            console.error('[RPG Tracker] Could not save chat World Info triggers:', error);
         });
     }
 

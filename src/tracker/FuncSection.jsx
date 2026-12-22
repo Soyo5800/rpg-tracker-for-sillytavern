@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useRPG } from '../core/RPGControl';
 import styles from './FuncSection.module.css';
 import { DEFAULT_ADD_CHAR_PROMPT, DEFAULT_ADD_PLAYER_CHAR_PROMPT } from '../core/PromptSchema.js';
+import { getRPGContext } from '../core/StateHelpers.js';
 import { ToggleSwitch } from '../utils';
 import { PenIcon, GearIcon } from '../Icons';
 
@@ -106,7 +107,7 @@ export default function FuncSection({ onOpenPromptSettings, onOpenSettings }) {
 
     let cardDescription = "";
     try {
-      const stContext = window.SillyTavern?.getContext?.();
+      const stContext = getRPGContext();
       if (stContext && name) {
         const matchedCard = stContext.characters?.find(
           c => c.name?.toLowerCase() === name.toLowerCase()

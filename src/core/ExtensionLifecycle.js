@@ -5,7 +5,7 @@ import { buildModularPrompts } from "./ActivePrompt.js";
 import { DEFAULT_INJECTION_SETTINGS, INJECTION_TARGETS, normalizeInjectionSettings } from "./PromptSchema.js";
 import { parseResponse } from "./ResponseParser.js";
 import { setDeltaLog } from "../messagetracker/DeltaLogRenderer.js";
-import { safeUpdateMessageBlock } from "./ExtensionBridge.js";
+import { safeUpdateMessageBlock, findLastRealMessageIndex } from "./ExtensionBridge.js";
 import { triggerObserverNow } from "./ExtensionObserver.js";
 import { getChatKey } from "./TrackerLocks.js";
 import { getAppliedDelta } from "./AppliedDelta.js";
@@ -16,16 +16,71 @@ export const EXTENSION_PROMPT_KEYS = {
     addons_enforcer: 'addons'
 };
 
+export const WI_TRIGGERS_PROMPT_KEY = 'wi_triggers';
+
 /**
- * Clears all registered extension prompt keys.
+ * Registers or clears the scan-only extension prompt used to trigger SillyTavern World Info entries.
+ * Uses extension_prompt_types.NONE with scan=true so trigger keywords activate lorebooks without entering the AI prompt.
  */
-export function clearAllExtensionPrompts(extensionName) {
+export function applyWiTriggersExtensionPrompt(extensionName, triggers = null) {
+    if (typeof setExtensionPrompt !== 'function' || typeof extension_prompt_types === 'undefined') {
+        return;
+    }
+
+    const promptKey = `${extensionName}_${WI_TRIGGERS_PROMPT_KEY}`;
+    const isEnabled = extension_settings[extensionName]?.enabled !== false;
+
+    const list = Array.isArray(triggers)
+        ? triggers
+        : (Array.isArray(window.RPGBridge?.currentWiTriggers)
+            ? window.RPGBridge.currentWiTriggers
+            : (window.RPGBridge?.getChatWiTriggers?.() || []));
+
+    const activeKeywords = isEnabled
+        ? list
+            .filter(item => item && item.enabled && typeof item.keywords === 'string' && item.keywords.trim() !== '')
+            .map(item => item.keywords.trim())
+        : [];
+
+    const combinedText = activeKeywords.join('\n');
+
+    if (!combinedText) {
+        if (extension_settings.extension_prompts?.[promptKey]) {
+            delete extension_settings.extension_prompts[promptKey];
+        }
+        try {
+            setExtensionPrompt(promptKey, '', extension_prompt_types.NONE, 0, false);
+        } catch {
+            // Ignore prompt clearance error
+        }
+        return;
+    }
+
+    setExtensionPrompt(
+        promptKey,
+        combinedText,
+        extension_prompt_types.NONE,
+        0,
+        true,
+        extension_prompt_roles?.SYSTEM ?? 0
+    );
+}
+
+/**
+ * Clears registered extension prompt keys.
+ * Preserves the World Info triggers prompt by default so manual updates keep active lorebook triggers.
+ */
+export function clearAllExtensionPrompts(extensionName, options = {}) {
+    const { includeWiTriggers = false } = options || {};
     const keys = [
         `${extensionName}_def`,
         `${extensionName}_rules`,
         `${extensionName}_status`,
         `${extensionName}_addons`
     ];
+    if (includeWiTriggers) {
+        keys.push(`${extensionName}_${WI_TRIGGERS_PROMPT_KEY}`);
+    }
 
     keys.forEach(k => {
         if (extension_settings.extension_prompts?.[k]) {
@@ -121,23 +176,28 @@ export function registerLifecycleEvents(extensionName) {
     let isProcessingGenerationEnd = false;
     let lastProcessedGenEndAt = 0;
 
-    eventSource.on(event_types.GENERATION_STARTED, () => {
+    eventSource.on(event_types.GENERATION_STARTED, (type, _option, dryRun) => {
+        if (dryRun) return;
+
         lastProcessedGenEndAt = 0;
         if (window.RPGBridge && typeof window.RPGBridge.flushSave === 'function') {
             window.RPGBridge.flushSave();
         }
 
-        const isQuiet = Boolean(window.RPGBridge?.isQuietUpdating || globalThis.rpgTracker_isQuietUpdating);
-        isCurrentGenerationQuiet = isQuiet;
+        const isMyQuiet = Boolean(window.RPGBridge?.isQuietUpdating || globalThis.rpgTracker_isQuietUpdating);
+        const isForeignQuiet = type === 'quiet' && !isMyQuiet;
+        isCurrentGenerationQuiet = isMyQuiet || isForeignQuiet;
 
-        if (isQuiet) return;
+        if (isCurrentGenerationQuiet) return;
 
         generationChatKey = getChatKey(getContext());
 
         if (!extension_settings[extensionName]?.enabled) {
-            clearAllExtensionPrompts(extensionName);
+            clearAllExtensionPrompts(extensionName, { includeWiTriggers: true });
             return;
         }
+
+        applyWiTriggersExtensionPrompt(extensionName);
 
         const context = getContext();
         const trackerData = window.RPGBridge?.currentTrackerData || (context?.chatId ? rehydrateFromHistory(context.chat) : null);
@@ -157,6 +217,17 @@ export function registerLifecycleEvents(extensionName) {
         if (!extension_settings[extensionName]?.enabled) return;
         if (isProcessingGenerationEnd) return;
 
+        if (isCurrentGenerationQuiet || window.RPGBridge?.isQuietUpdating || globalThis.rpgTracker_isQuietUpdating) {
+            isCurrentGenerationQuiet = false;
+            return;
+        }
+        isCurrentGenerationQuiet = false;
+
+        const currentMode = extension_settings[extensionName]?.updateMode || 'merged';
+        if (currentMode !== 'merged') {
+            return;
+        }
+
         const now = Date.now();
         if (lastProcessedGenEndAt > 0 && (now - lastProcessedGenEndAt) < 300) {
             return;
@@ -166,12 +237,6 @@ export function registerLifecycleEvents(extensionName) {
         lastProcessedGenEndAt = now;
 
         try {
-            if (isCurrentGenerationQuiet || window.RPGBridge?.isQuietUpdating || globalThis.rpgTracker_isQuietUpdating) {
-                isCurrentGenerationQuiet = false;
-                return;
-            }
-            isCurrentGenerationQuiet = false;
-
             const context = getContext();
             if (generationChatKey && generationChatKey !== getChatKey(context)) return;
 
@@ -181,7 +246,7 @@ export function registerLifecycleEvents(extensionName) {
 
                 if (lastMessage && lastMessage.is_user === false && typeof lastMessage.mes === 'string') {
                     const text = lastMessage.mes;
-                    const { cleanedText, patch } = parseResponse(text);
+                    const { cleanedText, patch, hadTrackerTag } = parseResponse(text);
                     const activeSwipeId = resolveActiveSwipeId(lastMessage);
 
                     const currentSettings = extension_settings[extensionName] || {};
@@ -201,7 +266,10 @@ export function registerLifecycleEvents(extensionName) {
                         const trackerData = window.RPGBridge?.applyChatLocks?.(baseClean) || baseClean;
 
                         if (trackerData && Array.isArray(trackerData.characters)) {
-                            const patched = applyLLMPatch(trackerData, normPatch);
+                            const patched = applyLLMPatch(trackerData, normPatch, false, 'patch', false, {
+                                allowCreateCharacter: false,
+                                allowCreateStatusField: false
+                            });
                             const sanitizedPatched = sanitizeTrackerData(patched);
                             const updatedData = window.RPGBridge?.applyChatLocks?.(sanitizedPatched) || sanitizedPatched;
 
@@ -220,6 +288,9 @@ export function registerLifecycleEvents(extensionName) {
 
                         safeUpdateMessageBlock(lastIndex, lastMessage);
                     } else {
+                        if (hadTrackerTag) {
+                            console.warn("[RPG Tracker] RPG_TRACKER tag was found in message, but JSON could not be parsed.");
+                        }
                         const currentTracker = window.RPGBridge?.currentTrackerData || (await rehydrateFromHistoryAsync(context.chat));
                         if (currentTracker && window.RPGBridge && typeof window.RPGBridge.saveChatData === 'function') {
                             const cleanCurrent = sanitizeTrackerData(currentTracker);
@@ -234,6 +305,44 @@ export function registerLifecycleEvents(extensionName) {
             isProcessingGenerationEnd = false;
         }
     };
+
+    if (event_types.MESSAGE_SENT) {
+        eventSource.on(event_types.MESSAGE_SENT, (messageId) => {
+            if (!extension_settings[extensionName]?.enabled) return;
+
+            const context = getContext();
+            const chat = context?.chat;
+            if (!Array.isArray(chat) || chat.length === 0) return;
+
+            const currentTracker = window.RPGBridge?.currentTrackerData;
+            if (!currentTracker || !Array.isArray(currentTracker.characters)) return;
+
+            const targetIndex = (typeof messageId === 'number' && messageId >= 0 && messageId < chat.length && chat[messageId]?.is_user === true)
+                ? messageId
+                : findLastRealMessageIndex(chat);
+            const targetMsg = targetIndex >= 0 ? chat[targetIndex] : null;
+            if (!targetMsg) return;
+
+            // Cancel any pending debounced edit targeting the previous message so the latest state lands on the sent user message.
+            if (window.RPGBridge && typeof window.RPGBridge.cancelPendingSave === 'function') {
+                window.RPGBridge.cancelPendingSave();
+            }
+
+            const currentSettings = extension_settings[extensionName] || {};
+            const effectiveMaxKeep = currentSettings.keepAllBackups === true ? -1 : (currentSettings.maxBackupCount ?? 20);
+            const target = {
+                chatKey: getChatKey(context),
+                message: targetMsg,
+                index: targetIndex,
+                sendDate: targetMsg.send_date || null,
+                swipeId: resolveActiveSwipeId(targetMsg)
+            };
+
+            if (window.RPGBridge && typeof window.RPGBridge.saveChatData === 'function') {
+                window.RPGBridge.saveChatData(sanitizeTrackerData(currentTracker), effectiveMaxKeep, target, false);
+            }
+        });
+    }
 
     eventSource.on(event_types.GENERATION_ENDED, processGenerationEnd);
     eventSource.on(event_types.GENERATION_STOPPED, processGenerationEnd);

@@ -20,7 +20,7 @@ import {
     cleanBase64Avatar
 } from "./JSONTracker.js";
 import { parseResponse } from "./ResponseParser.js";
-import { buildUpdatePromptWrapper } from "./ActivePrompt.js";
+import { buildManualUpdatePrompts } from "./ActivePrompt.js";
 import {
     DEFAULT_PROMPT_HEADER_SEP,
     DEFAULT_PROMPT_FOOTER_SEP,
@@ -34,17 +34,18 @@ import { createPresetStore } from "./PresetStore.js";
 import { getAppliedDelta } from "./AppliedDelta.js";
 import { hydrateCharacterMetadata } from "./AvatarResolver.js";
 import { getAvailableModels, getAvailableOpenRouterProviders, executeQuietPromptWithModelOverride, restoreExtensionPromptForCurrentMode } from "./ModelManager.js";
-import { clearAllExtensionPrompts, applyModularExtensionPrompts } from "./ExtensionLifecycle.js";
-import { createChatLockStore, createChatPromptStore, getChatKey } from "./TrackerLocks.js";
+import { clearAllExtensionPrompts, applyModularExtensionPrompts, applyWiTriggersExtensionPrompt } from "./ExtensionLifecycle.js";
+import { createChatLockStore, createChatPromptStore, createChatWiTriggersStore, getChatKey } from "./TrackerLocks.js";
 import { triggerObserverNow } from "./ExtensionObserver.js";
 import { cleanAllMessageTrackerTags } from "../messagetracker/MessageCardRenderer.js";
 import { backupSettingsToLocalStorage } from "./ExtensionSettings.js";
 
 const chatLocks = createChatLockStore(getContext);
 const chatPrompts = createChatPromptStore(getContext);
+const chatWiTriggers = createChatWiTriggersStore(getContext);
 
-window.SillyTavern = window.SillyTavern || {};
-window.SillyTavern.getContext = () => {
+window.RPGBridge = window.RPGBridge || {};
+window.RPGBridge.getContext = () => {
     try {
         const ctx = getContext();
         return {
@@ -176,6 +177,23 @@ async function sendSystemNotice(text) {
     }
 }
 
+function isSystemOrTrackerNotice(msg) {
+    if (!msg || typeof msg !== 'object') return true;
+    if (msg.is_system === true || msg.extra?.is_system === true || msg.extra?.type === 'system') return true;
+    if (typeof msg.mes === 'string' && msg.mes.startsWith('[RPG Tracker]')) return true;
+    return false;
+}
+
+export function findLastRealMessageIndex(chat) {
+    if (!Array.isArray(chat) || chat.length === 0) return -1;
+    for (let i = chat.length - 1; i >= 0; i--) {
+        if (!isSystemOrTrackerNotice(chat[i])) {
+            return i;
+        }
+    }
+    return chat.length - 1;
+}
+
 async function persistQuietUpdateDelta(updatedData, appliedDelta, noticePrefix, settings) {
     window.RPGBridge.currentTrackerData = updatedData;
     if (typeof window.RPGBridge.syncChatData === 'function') {
@@ -204,7 +222,8 @@ async function persistQuietUpdateDelta(updatedData, appliedDelta, noticePrefix, 
             }
 
             const effectiveMaxKeep = settings.keepAllBackups === true ? -1 : (settings.maxBackupCount ?? 20);
-            const backupTargetIdx = lastSysMsgIdx !== -1 ? lastSysMsgIdx : (activeChat.length - 1);
+            // Store the snapshot on the latest real (non-system) message so deleting the [RPG Tracker] notice does not roll back state.
+            const backupTargetIdx = findLastRealMessageIndex(activeChat);
 
             if (backupTargetIdx >= 0) {
                 backupToMessage(
@@ -262,6 +281,13 @@ export function establishBridgeConnection(extensionName) {
             window.RPGBridge.applyChatLocks = (tracker) => chatLocks.restore(tracker);
 
             window.RPGBridge.getChatPromptSettings = () => chatPrompts.get();
+            window.RPGBridge.getChatWiTriggers = () => chatWiTriggers.get();
+            window.RPGBridge.saveChatWiTriggers = (triggers) => {
+                chatWiTriggers.save(triggers);
+                const saved = chatWiTriggers.get();
+                window.RPGBridge.currentWiTriggers = saved;
+                applyWiTriggersExtensionPrompt(extensionName, saved);
+            };
             window.RPGBridge.saveChatPromptSettings = (settings) => {
                 chatPrompts.save(settings);
                 window.RPGBridge.currentPromptSettings = chatPrompts.get() || getDefaultPromptSettings();
@@ -281,8 +307,8 @@ export function establishBridgeConnection(extensionName) {
 
             window.RPGBridge.createSaveTarget = () => {
                 const context = getContext();
-                const index = (context.chat?.length || 0) - 1;
-                const message = context.chat?.[index];
+                const index = findLastRealMessageIndex(context.chat);
+                const message = index >= 0 ? context.chat[index] : undefined;
                 const swipeId = resolveActiveSwipeId(message);
                 return {
                     chatKey: getChatKey(context),
@@ -377,6 +403,13 @@ export function establishBridgeConnection(extensionName) {
                 const currentChat = context?.chat;
                 if (!Array.isArray(currentChat) || currentChat.length === 0) return;
 
+                // Prevent a delayed/flushed save from the previous chat from overwriting the newly opened chat.
+                const currentChatKey = getChatKey(context);
+                if (target?.chatKey && currentChatKey && target.chatKey !== currentChatKey) {
+                    console.warn("[RPG Tracker] Ignored stale save targeting a different chat.");
+                    return;
+                }
+
                 let lastIndex = -1;
                 if (target?.message) {
                     lastIndex = currentChat.indexOf(target.message);
@@ -390,7 +423,7 @@ export function establishBridgeConnection(extensionName) {
                     }
                 }
                 if (lastIndex === -1) {
-                    lastIndex = currentChat.length - 1;
+                    lastIndex = findLastRealMessageIndex(currentChat);
                 }
 
                 if (lastIndex < 0 || lastIndex >= currentChat.length) {
@@ -624,7 +657,7 @@ export function establishBridgeConnection(extensionName) {
                         await safeSaveChat();
                     }
 
-                    clearAllExtensionPrompts(extensionName);
+                    clearAllExtensionPrompts(extensionName, { includeWiTriggers: true });
 
                     $('#rpg-message-card-styles').remove();
                     $('.rpg-msg-card-container').remove();
@@ -644,10 +677,17 @@ export function establishBridgeConnection(extensionName) {
                 await safeSaveChat();
             };
 
+            let isManualUpdating = false;
+
             window.RPGBridge.triggerCharacterGeneration = async (promptText, isPlayer = false) => {
+                if (isManualUpdating) {
+                    await sendSystemNotice("[RPG Tracker] Another update request is already in progress.");
+                    return;
+                }
                 const trackerData = window.RPGBridge?.currentTrackerData;
                 if (!trackerData) return;
 
+                isManualUpdating = true;
                 const requestChatKey = getChatKey(getContext());
                 const settings = window.RPGBridge?.latestSettings || extension_settings[extensionName] || {};
                 const targetModel = settings.useCustomModel ? settings.customModel : null;
@@ -656,19 +696,31 @@ export function establishBridgeConnection(extensionName) {
                 const header = promptConfig.systemPromptHeader_separated !== undefined ? promptConfig.systemPromptHeader_separated : DEFAULT_PROMPT_HEADER_SEP;
                 const footer = promptConfig.systemPromptFooter_separated !== undefined ? promptConfig.systemPromptFooter_separated : DEFAULT_PROMPT_FOOTER_SEP;
 
-                const defPrompt = buildUpdatePromptWrapper(trackerData, header, footer, isPlayer, promptConfig);
+                const userInstruction = `[USER INSTRUCTION]\n${promptText}\n\nAnalyze the recent chat log above and output the generated character's status JSON block only.`;
+                const { systemPrompt, instructionPrompt } = buildManualUpdatePrompts(
+                    trackerData,
+                    header,
+                    footer,
+                    isPlayer,
+                    promptConfig,
+                    { userInstruction, mode: 'generate' }
+                );
 
                 try {
                     clearAllExtensionPrompts(extensionName);
+                    applyWiTriggersExtensionPrompt(extensionName);
 
                     if (typeof setExtensionPrompt === 'function' && typeof extension_prompt_types !== 'undefined') {
-                        setExtensionPrompt(`${extensionName}_def`, defPrompt, extension_prompt_types.IN_PROMPT, 0, false, extension_prompt_roles.SYSTEM || 0);
+                        setExtensionPrompt(`${extensionName}_def`, systemPrompt, extension_prompt_types.IN_PROMPT, 0, false, extension_prompt_roles.SYSTEM || 0);
                     }
 
-                    const instructionText = `[USER INSTRUCTION]\n${promptText}\n\nAnalyze the recent chat log above and output the generated character's status JSON block only.`;
-
-                    const rawOutput = await executeQuietPromptWithModelOverride(extensionName, instructionText, targetModel, false, false);
+                    const rawOutput = await executeQuietPromptWithModelOverride(extensionName, instructionPrompt, targetModel, false, false, { restorePrompts: false });
                     if (getChatKey(getContext()) !== requestChatKey) return;
+
+                    if (typeof rawOutput !== 'string' || rawOutput.trim() === '') {
+                        await sendSystemNotice("[RPG Tracker] Generation failed (Empty response from model).");
+                        return;
+                    }
 
                     const { patch } = parseResponse(rawOutput);
 
@@ -676,7 +728,10 @@ export function establishBridgeConnection(extensionName) {
                         const normPatch = extractNormalizedPatch(patch);
                         const latestData = window.RPGBridge?.currentTrackerData || trackerData;
                         const lockedBase = chatLocks.restore(sanitizeTrackerData(latestData));
-                        const patchedData = applyLLMPatch(lockedBase, normPatch, isPlayer);
+                        const patchedData = applyLLMPatch(lockedBase, normPatch, isPlayer, 'patch', false, {
+                            allowCreateCharacter: true,
+                            allowCreateStatusField: true
+                        });
                         const updatedData = chatLocks.restore(sanitizeTrackerData(patchedData));
 
                         chatLocks.remember(updatedData);
@@ -694,19 +749,28 @@ export function establishBridgeConnection(extensionName) {
                             await sendSystemNotice("[RPG Tracker] Generation resulted in no state changes.");
                         }
                     } else {
-                        await sendSystemNotice("[RPG Tracker] Generation failed (No valid JSON found).");
+                        console.warn("[RPG Tracker] Character generation returned no valid JSON. Raw output preview:", rawOutput.slice(0, 500));
+                        await sendSystemNotice("[RPG Tracker] Generation failed (No valid JSON found in model response).");
                     }
                 } catch (e) {
                     console.error("[RPG Tracker] Character generation error:", e);
+                    await sendSystemNotice(`[RPG Tracker] Character generation error: ${e?.message || e}`);
                 } finally {
+                    isManualUpdating = false;
                     restoreExtensionPromptForCurrentMode(extensionName);
                 }
             };
 
             window.RPGBridge.triggerManualUpdate = async () => {
+                if (isManualUpdating) {
+                    return { ok: false, reason: 'busy' };
+                }
                 const trackerData = window.RPGBridge?.currentTrackerData;
-                if (!trackerData || !Array.isArray(trackerData.characters)) return;
+                if (!trackerData || !Array.isArray(trackerData.characters)) {
+                    return { ok: false, reason: 'no_data' };
+                }
 
+                isManualUpdating = true;
                 const requestChatKey = getChatKey(getContext());
                 const settings = window.RPGBridge?.latestSettings || extension_settings[extensionName] || {};
                 const targetModel = settings.useCustomModel ? settings.customModel : null;
@@ -715,27 +779,47 @@ export function establishBridgeConnection(extensionName) {
                 const header = promptConfig.systemPromptHeader_separated !== undefined ? promptConfig.systemPromptHeader_separated : DEFAULT_PROMPT_HEADER_SEP;
                 const footer = promptConfig.systemPromptFooter_separated !== undefined ? promptConfig.systemPromptFooter_separated : DEFAULT_PROMPT_FOOTER_SEP;
 
-                const systemPromptText = buildUpdatePromptWrapper(trackerData, header, footer, null, promptConfig);
+                const { systemPrompt, instructionPrompt } = buildManualUpdatePrompts(
+                    trackerData,
+                    header,
+                    footer,
+                    null,
+                    promptConfig
+                );
 
                 try {
                     clearAllExtensionPrompts(extensionName);
+                    applyWiTriggersExtensionPrompt(extensionName);
 
                     if (typeof setExtensionPrompt === 'function' && typeof extension_prompt_types !== 'undefined') {
-                        setExtensionPrompt(`${extensionName}_def`, systemPromptText, extension_prompt_types.IN_PROMPT, 0, false, extension_prompt_roles.SYSTEM || 0);
+                        setExtensionPrompt(`${extensionName}_def`, systemPrompt, extension_prompt_types.IN_PROMPT, 0, false, extension_prompt_roles.SYSTEM || 0);
                     }
 
-                    const instructionText = "Analyze the recent chat log above against the baseline status, then output the delta JSON block containing ONLY actual changes that occurred in the chat. Do NOT advance time or date unless explicitly stated in the chat log.";
+                    const rawOutput = await executeQuietPromptWithModelOverride(extensionName, instructionPrompt, targetModel, false, false, { restorePrompts: false });
+                    if (getChatKey(getContext()) !== requestChatKey) {
+                        return { ok: false, reason: 'chat_changed' };
+                    }
 
-                    const rawOutput = await executeQuietPromptWithModelOverride(extensionName, instructionText, targetModel, false, false);
-                    if (getChatKey(getContext()) !== requestChatKey) return;
+                    if (typeof rawOutput !== 'string' || rawOutput.trim() === '') {
+                        await sendSystemNotice("[RPG Tracker] Manual update failed (Empty response from model).");
+                        return { ok: false, reason: 'empty_response' };
+                    }
 
-                    const { patch } = parseResponse(rawOutput);
+                    const { patch, hadTrackerTag } = parseResponse(rawOutput);
 
-                    if (patch && Object.keys(patch).length > 0) {
+                    if (patch !== null && typeof patch === 'object') {
+                        if (Object.keys(patch).length === 0) {
+                            await sendSystemNotice("[RPG Tracker] No changes detected from the recent chat.");
+                            return { ok: true, changed: false };
+                        }
+
                         const normPatch = extractNormalizedPatch(patch);
                         const latestData = window.RPGBridge?.currentTrackerData || trackerData;
                         const lockedBase = chatLocks.restore(sanitizeTrackerData(latestData));
-                        const patchedData = applyLLMPatch(lockedBase, normPatch);
+                        const patchedData = applyLLMPatch(lockedBase, normPatch, false, 'patch', false, {
+                            allowCreateCharacter: false,
+                            allowCreateStatusField: false
+                        });
                         const updatedData = chatLocks.restore(sanitizeTrackerData(patchedData));
 
                         chatLocks.remember(updatedData);
@@ -749,16 +833,25 @@ export function establishBridgeConnection(extensionName) {
                                 '[RPG Tracker] Status has been manually updated.',
                                 settings
                             );
+                            return { ok: true, changed: true };
                         } else {
-                            await sendSystemNotice("[RPG Tracker] No valid updates found.");
+                            await sendSystemNotice("[RPG Tracker] No changes detected from the recent chat.");
+                            return { ok: true, changed: false };
                         }
                     } else {
-                        await sendSystemNotice("[RPG Tracker] No valid updates found.");
+                        console.warn("[RPG Tracker] Manual update returned no valid JSON. Raw output preview:", rawOutput.slice(0, 500));
+                        const detail = hadTrackerTag
+                            ? 'RPG_TRACKER tag found, but JSON failed to parse.'
+                            : 'No valid JSON block found in model response.';
+                        await sendSystemNotice(`[RPG Tracker] Manual update failed (${detail})`);
+                        return { ok: false, reason: hadTrackerTag ? 'parse_error' : 'no_json' };
                     }
                 } catch (e) {
                     console.error("[RPG Tracker] Manual update error:", e);
+                    await sendSystemNotice(`[RPG Tracker] Manual update error: ${e?.message || e}`);
                     throw e;
                 } finally {
+                    isManualUpdating = false;
                     restoreExtensionPromptForCurrentMode(extensionName);
                 }
             };
@@ -787,6 +880,9 @@ export function establishBridgeConnection(extensionName) {
 
                 const context = getContext();
                 if (!context || !context.chatId) {
+                    window.RPGBridge.currentWiTriggers = [];
+                    applyWiTriggersExtensionPrompt(extensionName, []);
+                    if (typeof window.RPGBridge.syncWiTriggers === 'function') window.RPGBridge.syncWiTriggers([]);
                     if (typeof window.RPGBridge.resetToDefault === 'function') window.RPGBridge.resetToDefault();
                     if (typeof window.RPGBridge.setChatConnectionStatus === 'function') window.RPGBridge.setChatConnectionStatus(false);
                     return;
@@ -835,6 +931,13 @@ export function establishBridgeConnection(extensionName) {
                 }
 
                 window.RPGBridge.currentPromptSettings = promptSettings;
+
+                const wiTriggers = chatWiTriggers.get();
+                window.RPGBridge.currentWiTriggers = wiTriggers;
+                if (typeof window.RPGBridge.syncWiTriggers === 'function') {
+                    window.RPGBridge.syncWiTriggers(wiTriggers);
+                }
+                applyWiTriggersExtensionPrompt(extensionName, wiTriggers);
 
                 if (typeof window.RPGBridge.syncPromptSettings === 'function') {
                     window.RPGBridge.syncPromptSettings(promptSettings);

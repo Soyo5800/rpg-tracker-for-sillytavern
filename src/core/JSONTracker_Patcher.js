@@ -1,6 +1,7 @@
 import { getDefaultCharacters } from './PromptSchema.js';
 import { sanitizeTrackerData, cleanIdString, parseMetadata, getNextCharacterId } from './JSONTracker_Migrator.js';
 import { buildCharacterSpriteUrl } from './AvatarResolver.js';
+import { getRPGContext } from './StateHelpers.js';
 
 const IGNORED_CHAR_KEYS = new Set([
   'character name',
@@ -75,32 +76,46 @@ function mergeWorldState(currentWorldState, rawUpdates, worldStateLocks) {
 
   if (Array.isArray(updates.events)) {
     const existingEvents = worldState.events || [];
+    const RESOLVED_EVENT_STATUSES = new Set(['RESOLVED', 'ENDED', 'COMPLETED', 'REMOVED', 'DELETED']);
     const parsedNewEvents = updates.events.map(e => {
       let name = '';
       let desc = '';
+      let id = '';
+      let isDeleted = false;
       if (typeof e === 'string') {
         desc = e.trim();
       } else if (e && typeof e === 'object') {
         const normE = normalizeKeys(e);
+        id = normE.id ? String(normE.id) : '';
         name = normE.name || '';
         desc = normE.desc || normE.description || '';
+        const statusStr = String(normE.status || '').trim().toUpperCase();
+        isDeleted = normE.deleted === true || normE.remove === true || RESOLVED_EVENT_STATUSES.has(statusStr);
       }
-      if (!name && !desc) return null;
+      if (!id && !name && !desc) return null;
       if (isPlaceholderValue(name) || isPlaceholderValue(desc)) return null;
-      const id = cleanIdString(name, 'event');
-      return { id, name, desc };
+      if (!id) id = cleanIdString(name || desc, 'event');
+      return { id, name, desc, isDeleted };
     }).filter(Boolean);
 
     const mergedEvents = [...existingEvents];
     parsedNewEvents.forEach(newEvt => {
       const index = mergedEvents.findIndex(evt =>
-        (evt.id && evt.id === newEvt.id) ||
-        (evt.name && evt.name.trim().toLowerCase() === newEvt.name.trim().toLowerCase())
+        (evt.id && newEvt.id && evt.id === newEvt.id) ||
+        (evt.name && newEvt.name && evt.name.trim().toLowerCase() === newEvt.name.trim().toLowerCase()) ||
+        (!newEvt.name && evt.desc && newEvt.desc && evt.desc.trim().toLowerCase() === newEvt.desc.trim().toLowerCase())
       );
+      if (newEvt.isDeleted) {
+        if (index !== -1) {
+          mergedEvents.splice(index, 1);
+        }
+        return;
+      }
+      const cleanEvt = { id: newEvt.id, name: newEvt.name, desc: newEvt.desc };
       if (index !== -1) {
-        mergedEvents[index] = { ...mergedEvents[index], ...newEvt };
+        mergedEvents[index] = { ...mergedEvents[index], ...cleanEvt };
       } else {
-        mergedEvents.push(newEvt);
+        mergedEvents.push(cleanEvt);
       }
     });
     worldState.events = mergedEvents;
@@ -108,7 +123,7 @@ function mergeWorldState(currentWorldState, rawUpdates, worldStateLocks) {
   return worldState;
 }
 
-function getOrCreateCharacter(charactersArray, charName, isPlayer, rawUpdates) {
+function findExistingCharacter(charactersArray, charName) {
   const cleanCharId = cleanIdString(charName, 'char');
   const targetKey = charName.trim().toLowerCase();
 
@@ -127,9 +142,16 @@ function getOrCreateCharacter(charactersArray, charName, isPlayer, rawUpdates) {
     }
   }
 
+  return charIndex;
+}
+
+function getOrCreateCharacter(charactersArray, charName, isPlayer, rawUpdates, allowCreate = false) {
+  let charIndex = findExistingCharacter(charactersArray, charName);
   const updates = normalizeKeys(rawUpdates);
 
   if (charIndex === -1) {
+    if (!allowCreate) return null;
+
     const newChar = JSON.parse(JSON.stringify(getDefaultCharacters()[0]));
     newChar.name = charName;
     const isUserPlayer = updates.activeplayer !== undefined ? Boolean(updates.activeplayer) : isPlayer;
@@ -229,9 +251,7 @@ function mergeCharacterExpression(char, rawExpression) {
   const cleanRaw = rawExpression.trim();
   if (!cleanRaw) return;
 
-  const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-    ? window.SillyTavern.getContext()
-    : null;
+  const ctx = getRPGContext();
   const customMeta = ctx?.chatMetadata?.rpgCustomAvatars?.[char.id] || {};
 
   const isFolder = char.isFolder !== undefined ? Boolean(char.isFolder) : (customMeta.isFolder !== false);
@@ -316,7 +336,7 @@ function mergeCharacterExpression(char, rawExpression) {
   }
 }
 
-function mergeCharacterStatus(char, statusUpdates, updateType) {
+function mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatusField = false) {
   const statusSchema = char.statusSchema || [];
   const currentStatus = char.status || {};
 
@@ -369,8 +389,9 @@ function mergeCharacterStatus(char, statusUpdates, updateType) {
       const resolved = resolveStatusField(patchKey, rawPatchVal, statusSchema);
 
       if (resolved.matchedSchema) {
+        if (resolved.isLocked) return;
         newStatus[resolved.id] = resolved.value;
-      } else {
+      } else if (allowCreateStatusField) {
         statusSchema.push({
           id: resolved.id,
           name: resolved.name,
@@ -434,9 +455,10 @@ function parseInventoryItem(rawItem) {
 
   if (typeof rawItem === 'string') {
     const trimmed = rawItem.trim();
-    const qtyMatch = trimmed.match(/^([\s\S]*?)\s*(?:\(|\[)?\s*x?\s*(\d+)\s*(?:\)|\])?$/i);
+    // Only parse explicit quantity notation like "(x2)", "(2)", "[2]", or " x2" so names like "Room 404" or "AK-47" stay intact.
+    const qtyMatch = trimmed.match(/^([\s\S]+?)\s*(?:\(\s*x?\s*(\d+)\s*\)|\[\s*x?\s*(\d+)\s*\]|\bx\s*(\d+))\s*$/i);
     const itemName = qtyMatch ? qtyMatch[1].trim() : trimmed;
-    const quantity = qtyMatch ? (parseInt(qtyMatch[2], 10) || 1) : 1;
+    const quantity = qtyMatch ? (parseInt(qtyMatch[2] || qtyMatch[3] || qtyMatch[4], 10) || 1) : 1;
 
     return {
       id: `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -473,6 +495,9 @@ function parseInventoryItem(rawItem) {
     }
     if (normItem.storagekey !== undefined) {
       baseItem.storageKey = normItem.storagekey;
+    }
+    if (normItem.deleted === true || normItem.remove === true) {
+      baseItem.deleted = true;
     }
 
     return baseItem;
@@ -560,25 +585,43 @@ function mergeCharacterInventory(char, rawInventoryUpdates, updateType = 'patch'
           : [];
 
         parsedIncomingItems.forEach(incoming => {
-          const matchedIdx = currentList.findIndex(existing =>
-            (incoming.id && existing.id === incoming.id) ||
-            (existing.name && existing.name.trim().toLowerCase() === incoming.name.trim().toLowerCase())
-          );
+          const incomingName = (incoming.name || '').trim().toLowerCase();
+          // Prefer matching by name so a hallucinated ID cannot overwrite an unrelated item
+          let matchedIdx = incomingName
+            ? currentList.findIndex(existing => existing.name && existing.name.trim().toLowerCase() === incomingName)
+            : -1;
+          if (matchedIdx === -1 && incoming.id) {
+            matchedIdx = currentList.findIndex(existing =>
+              existing.id === incoming.id &&
+              (!incomingName || !existing.name || existing.name.trim().toLowerCase() === incomingName)
+            );
+          }
 
+          const existingItem = matchedIdx !== -1 ? currentList[matchedIdx] : null;
+          const effectiveType = incoming.type && incoming.type !== 'general'
+            ? incoming.type
+            : (existingItem?.type || incoming.type || 'general');
+          const isCurrency = effectiveType === 'currency';
           const isZeroOrNegative = incoming.quantity !== undefined && Number(incoming.quantity) <= 0;
+          const isExplicitlyDeleted = incoming.deleted === true;
 
           if (matchedIdx !== -1) {
-            if (isZeroOrNegative) {
+            if (isExplicitlyDeleted || (isZeroOrNegative && !isCurrency)) {
               currentList.splice(matchedIdx, 1);
             } else {
+              const nextQty = (isCurrency && isZeroOrNegative) ? 0 : incoming.quantity;
               currentList[matchedIdx] = {
-                ...currentList[matchedIdx],
+                ...existingItem,
                 ...incoming,
-                id: currentList[matchedIdx].id || incoming.id
+                type: effectiveType,
+                ...(nextQty !== undefined ? { quantity: nextQty } : {}),
+                id: existingItem.id || incoming.id
               };
             }
-          } else if (!isZeroOrNegative) {
-            if (incoming.quantity === undefined) incoming.quantity = 1;
+          } else if (!isExplicitlyDeleted && (!isZeroOrNegative || isCurrency)) {
+            incoming.type = effectiveType;
+            if (incoming.quantity === undefined) incoming.quantity = isCurrency ? 0 : 1;
+            else if (isCurrency && isZeroOrNegative) incoming.quantity = 0;
             if (incoming.type !== 'currency' && incoming.desc === undefined) incoming.desc = '';
             if (incoming.type === 'asset' && !incoming.assetValue) {
               incoming.assetValue = { amount: 0, currencyName: 'Gold' };
@@ -827,8 +870,13 @@ export function extractNormalizedPatch(patch) {
   return normalizedPatch;
 }
 
-export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType = 'patch', mutateInPlace = false) {
+export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType = 'patch', mutateInPlace = false, options = {}) {
   if (!patch || typeof patch !== 'object') return trackerData;
+
+  const {
+    allowCreateCharacter = false,
+    allowCreateStatusField = false
+  } = options || {};
 
   const baseData = mutateInPlace ? trackerData : JSON.parse(JSON.stringify(trackerData));
   const updatedData = sanitizeTrackerData(baseData);
@@ -842,6 +890,10 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
       const cleanName = charName.trim();
       const lowerName = cleanName.toLowerCase();
 
+      if (!cleanName || cleanName.startsWith('_')) {
+        return;
+      }
+
       if (lowerName === 'world' || lowerName === 'worldstate') {
         const updates = normalizeKeys(rawUpdates);
         updatedData.worldState = mergeWorldState(updatedData.worldState, updates, updatedData.worldStateLocks);
@@ -852,19 +904,17 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
         return;
       }
 
-      let existingChar = updatedData.characters.find(c => c.name?.trim().toLowerCase() === lowerName);
-      if (!existingChar) {
-        const stripped = lowerName.split(/[:(]/)[0].trim();
-        if (stripped) {
-          existingChar = updatedData.characters.find(c => c.name?.trim().toLowerCase() === stripped);
-        }
-      }
+      const existingIdx = findExistingCharacter(updatedData.characters, cleanName);
+      const existingChar = existingIdx !== -1 ? updatedData.characters[existingIdx] : null;
 
       if (existingChar && existingChar.activeInjection === false) {
         return;
       }
 
-      const char = getOrCreateCharacter(updatedData.characters, cleanName, isPlayer, rawUpdates);
+      const char = getOrCreateCharacter(updatedData.characters, cleanName, isPlayer, rawUpdates, allowCreateCharacter);
+      if (!char) {
+        return;
+      }
       const updates = normalizeKeys(rawUpdates);
 
       const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
@@ -912,10 +962,12 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
         mergeCharacterExpression(char, rawExpression);
       }
 
-      if (statusUpdates) mergeCharacterStatus(char, statusUpdates, updateType);
+      if (statusUpdates) mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatusField);
       if (updates.profile) mergeCharacterProfile(char, updates.profile, updateType);
-      if (updates.inventory) mergeCharacterInventory(char, updates.inventory, updateType);
-      if (updates.quests) mergeCharacterQuests(char, updates.quests);
+      if (char.activePlayer === true) {
+        if (updates.inventory) mergeCharacterInventory(char, updates.inventory, updateType);
+        if (updates.quests) mergeCharacterQuests(char, updates.quests);
+      }
       if (updates.relations) mergeCharacterRelations(char, updates.relations, updateType);
     });
 

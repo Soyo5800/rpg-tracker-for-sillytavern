@@ -13,12 +13,15 @@ import {
   INJECTION_TARGETS,
   normalizeInjectionSettings,
   DEFAULT_GUIDE_PROMPTS,
+  DEFAULT_WORLD_SCHEMA,
   DEFAULT_ADD_CHAR_PROMPT,
   DEFAULT_ADD_PLAYER_CHAR_PROMPT,
   DEFAULT_CYOA_PROMPT,
   DEFAULT_WEATHER_PROMPT,
-  DEFAULT_WORLD_EVENTS_PROMPT
+  DEFAULT_WORLD_EVENTS_PROMPT,
+  getDefaultCharacters
 } from '../core/PromptSchema';
+import { deepClone } from '../core/StateHelpers';
 import { getDynamicSchemaExample } from '../core/ActivePrompt';
 import { ToggleSwitch, AccordionArrow } from '../utils';
 import ModalLayout from '../ModalLayout';
@@ -40,8 +43,11 @@ export default function PromptEditor({ onClose }) {
     return normalizeInjectionSettings(src);
   });
   const [localEnforcerPrompt, setLocalEnforcerPrompt] = useState('');
+  const [localEnforcerPromptSep, setLocalEnforcerPromptSep] = useState('');
   const [isEditEnforcer, setIsEditEnforcer] = useState(false);
+  const [isEditEnforcerSep, setIsEditEnforcerSep] = useState(false);
   const [isEnforcerOpen, setIsEnforcerOpen] = useState(false);
+  const [isEnforcerSepOpen, setIsEnforcerSepOpen] = useState(false);
 
   // Add-ons State
   const [localAddCharPrompt, setLocalAddCharPrompt] = useState('');
@@ -92,6 +98,7 @@ export default function PromptEditor({ onClose }) {
 
     setLocalInjectionSettings(normalizeInjectionSettings(src.injectionSettings));
     setLocalEnforcerPrompt(src.outputEnforcerPrompt ?? DEFAULT_OUTPUT_ENFORCER);
+    setLocalEnforcerPromptSep(src.outputEnforcerPrompt_separated ?? DEFAULT_OUTPUT_ENFORCER_SEP);
 
     setLocalAddCharPrompt(src.addCharPrompt ?? DEFAULT_ADD_CHAR_PROMPT);
     setLocalAddPlayerCharPrompt(src.addPlayerCharPrompt ?? DEFAULT_ADD_PLAYER_CHAR_PROMPT);
@@ -221,6 +228,7 @@ export default function PromptEditor({ onClose }) {
       systemPromptFooter_separated: localSepFooter,
       injectionSettings: normalizedInjectionSettings,
       outputEnforcerPrompt: localEnforcerPrompt,
+      outputEnforcerPrompt_separated: localEnforcerPromptSep,
       guidePrompts: localGuidePrompts,
       worldSchema: cleanedWorldSchema,
       addCharPrompt: localAddCharPrompt,
@@ -254,6 +262,7 @@ export default function PromptEditor({ onClose }) {
       systemPromptFooter_separated: localSepFooter,
       injectionSettings: localInjectionSettings,
       outputEnforcerPrompt: localEnforcerPrompt,
+      outputEnforcerPrompt_separated: localEnforcerPromptSep,
       guidePrompts: localGuidePrompts,
       worldSchema: localWorldSchema,
       addCharPrompt: localAddCharPrompt,
@@ -294,6 +303,7 @@ export default function PromptEditor({ onClose }) {
           if (importedData.systemPromptFooter_separated !== undefined) setLocalSepFooter(importedData.systemPromptFooter_separated);
           if (importedData.injectionSettings && typeof importedData.injectionSettings === 'object') setLocalInjectionSettings(normalizeInjectionSettings(importedData.injectionSettings));
           if (importedData.outputEnforcerPrompt !== undefined) setLocalEnforcerPrompt(importedData.outputEnforcerPrompt);
+          if (importedData.outputEnforcerPrompt_separated !== undefined) setLocalEnforcerPromptSep(importedData.outputEnforcerPrompt_separated);
           if (Array.isArray(importedData.guidePrompts)) setLocalGuidePrompts(importedData.guidePrompts);
           if (importedData.worldSchema && typeof importedData.worldSchema === 'object') {
             const nextWorldSchema = { ...importedData.worldSchema };
@@ -317,6 +327,28 @@ export default function PromptEditor({ onClose }) {
       e.target.value = '';
     };
     reader.readAsText(file);
+  };
+
+  const handleResetAll = () => {
+    if (!window.confirm("Reset ALL prompts, guide instructions, world formats, and injection settings to the latest defaults?\nClick 'Save Changes' afterwards to apply.")) {
+      return;
+    }
+
+    setLocalMergedHeader(DEFAULT_PROMPT_HEADER_MERGED);
+    setLocalMergedFooter(DEFAULT_PROMPT_FOOTER_MERGED);
+    setLocalReadOnlyPrompt(DEFAULT_READONLY_CONTEXT_HEADER);
+    setLocalSepHeader(DEFAULT_PROMPT_HEADER_SEP);
+    setLocalSepFooter(DEFAULT_PROMPT_FOOTER_SEP);
+    setLocalInjectionSettings(normalizeInjectionSettings(DEFAULT_INJECTION_SETTINGS));
+    setLocalEnforcerPrompt(DEFAULT_OUTPUT_ENFORCER);
+    setLocalEnforcerPromptSep(DEFAULT_OUTPUT_ENFORCER_SEP);
+    setLocalGuidePrompts(deepClone(DEFAULT_GUIDE_PROMPTS));
+    setLocalWorldSchema(deepClone(DEFAULT_WORLD_SCHEMA));
+    setLocalAddCharPrompt(DEFAULT_ADD_CHAR_PROMPT);
+    setLocalAddPlayerCharPrompt(DEFAULT_ADD_PLAYER_CHAR_PROMPT);
+    setLocalCyoaPrompt(DEFAULT_CYOA_PROMPT);
+    setLocalWeatherPrompt(DEFAULT_WEATHER_PROMPT);
+    setLocalWorldEventsPrompt(DEFAULT_WORLD_EVENTS_PROMPT);
   };
 
   const handleGuideToggle = (id, checked) => {
@@ -366,6 +398,9 @@ export default function PromptEditor({ onClose }) {
           </button>
           <button type="button" className="rpg-modal-btn" onClick={handleImportClick}>
             Import
+          </button>
+          <button type="button" className="rpg-modal-btn reset" onClick={handleResetAll} title="Reset all prompts and injection settings to default">
+            Reset All
           </button>
           <input
             type="file"
@@ -795,20 +830,18 @@ export default function PromptEditor({ onClose }) {
             );
           })()}
 
-          {/* Output Format Enforcer Directive */}
+          {/* Output Format Enforcer Directive (Merged Mode) */}
           <div className={styles.promptCard}>
             <div className={styles.promptCardHeader}>
               <div className={styles.accordionHeader} onClick={() => setIsEnforcerOpen(!isEnforcerOpen)}>
                 <AccordionArrow isExpanded={isEnforcerOpen} />
-                <strong>Output Format Enforcer Directive</strong>
+                <strong>Output Format Enforcer (Merged Mode)</strong>
               </div>
               <div className={styles.buttonGroup}>
                 <button
                   type="button"
                   className="rpg-btn"
-                  onClick={() => setLocalEnforcerPrompt(
-                    (settings?.updateMode || 'merged') === 'merged' ? DEFAULT_OUTPUT_ENFORCER : DEFAULT_OUTPUT_ENFORCER_SEP
-                  )}
+                  onClick={() => setLocalEnforcerPrompt(DEFAULT_OUTPUT_ENFORCER)}
                 >
                   Reset
                 </button>
@@ -827,7 +860,43 @@ export default function PromptEditor({ onClose }) {
                   readOnly={!isEditEnforcer}
                 />
                 <div className={styles.slotNotice}>
-                  [Forces the LLM to begin outputting with the JSON block. In Merged mode, it is injected based on the 'Add-ons & Enforcer' module position. During manual [Update], any custom directive set here is automatically appended to the very end of the update prompt across all modes.]
+                  [Used in Merged mode only. Injected based on the 'Add-ons & Output Enforcer' module position.]
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Output Format Enforcer Directive (Manual Update / Separated Mode) */}
+          <div className={styles.promptCard}>
+            <div className={styles.promptCardHeader}>
+              <div className={styles.accordionHeader} onClick={() => setIsEnforcerSepOpen(!isEnforcerSepOpen)}>
+                <AccordionArrow isExpanded={isEnforcerSepOpen} />
+                <strong>Output Format Enforcer (Manual Update)</strong>
+              </div>
+              <div className={styles.buttonGroup}>
+                <button
+                  type="button"
+                  className="rpg-btn"
+                  onClick={() => setLocalEnforcerPromptSep(DEFAULT_OUTPUT_ENFORCER_SEP)}
+                >
+                  Reset
+                </button>
+                <button type="button" className={`rpg-btn ${isEditEnforcerSep ? 'rpg-btn-primary' : ''}`} onClick={() => setIsEditEnforcerSep(!isEditEnforcerSep)}>
+                  {isEditEnforcerSep ? 'Done' : 'Edit'}
+                </button>
+              </div>
+            </div>
+            {isEnforcerSepOpen && (
+              <div className={styles.textareaStack}>
+                <textarea
+                  className={styles.textarea}
+                  style={{ minHeight: '90px', opacity: isEditEnforcerSep ? 1 : 0.7 }}
+                  value={localEnforcerPromptSep}
+                  onChange={e => setLocalEnforcerPromptSep(e.target.value)}
+                  readOnly={!isEditEnforcerSep}
+                />
+                <div className={styles.slotNotice}>
+                  [Used for Manual [Update] and Character Generation across all modes. Appended to the quiet instruction prompt at the end of the context.]
                 </div>
               </div>
             )}

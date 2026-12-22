@@ -1,6 +1,6 @@
 import { getContext, extension_settings } from "../../../../../extensions.js";
 import { generateQuietPrompt } from "../../../../../../script.js";
-import { applyModularExtensionPrompts, clearAllExtensionPrompts } from "./ExtensionLifecycle.js";
+import { applyModularExtensionPrompts, applyWiTriggersExtensionPrompt, clearAllExtensionPrompts } from "./ExtensionLifecycle.js";
 import { rehydrateFromHistory } from "./JSONTracker.js";
 import { getAvailableOpenRouterProviders, fetchProvidersForOpenRouterModel } from "./OpenRouterHelper.js";
 
@@ -44,8 +44,10 @@ function isTargetGenerationRequest(url, bodyObj) {
 function applyModelOverride(bodyObj, targetModelName, settings) {
     bodyObj.model = targetModelName;
 
-    const isOpenRouter = (bodyObj.chat_completion_source === 'openrouter') ||
-                         (typeof targetModelName === 'string' && targetModelName.includes('/'));
+    const $ = typeof window !== 'undefined' ? (window.jQuery || window.$) : null;
+    const activeSource = $ ? String($('#chat_completion_source').val() || '').toLowerCase() : '';
+    const isOpenRouter = bodyObj.chat_completion_source === 'openrouter' ||
+        (!bodyObj.chat_completion_source && activeSource === 'openrouter');
 
     if (isOpenRouter) {
         const validProviders = Array.isArray(settings.customProviders)
@@ -72,25 +74,31 @@ function applyModelOverride(bodyObj, targetModelName, settings) {
  */
 export function restoreExtensionPromptForCurrentMode(extensionName) {
     const currentSettings = window.RPGBridge?.latestSettings || extension_settings[extensionName] || {};
-    const context = typeof getContext === 'function' ? getContext() : (window.SillyTavern?.getContext?.() || {});
+    const context = typeof getContext === 'function' ? getContext() : (window.RPGBridge?.getContext?.() || window.SillyTavern?.getContext?.() || {});
     const trackerData = window.RPGBridge?.currentTrackerData || (context?.chatId ? rehydrateFromHistory(context.chat) : null);
 
     if (!currentSettings.enabled || !trackerData || !Array.isArray(trackerData.characters)) {
-        clearAllExtensionPrompts(extensionName);
+        clearAllExtensionPrompts(extensionName, { includeWiTriggers: !currentSettings.enabled });
+        if (currentSettings.enabled) {
+            applyWiTriggersExtensionPrompt(extensionName);
+        }
         return;
     }
 
     const mode = currentSettings.updateMode || 'merged';
     const promptConfig = window.RPGBridge?.currentPromptSettings || window.RPGBridge?.getChatPromptSettings?.() || null;
     applyModularExtensionPrompts(extensionName, trackerData, mode, promptConfig);
+    applyWiTriggersExtensionPrompt(extensionName);
 }
 
 /**
  * Executes quiet prompt with target model override and OpenRouter provider routing.
  * Intercepts text generation network calls strictly within the execution lifetime.
  */
-export async function executeQuietPromptWithModelOverride(extensionName, prompt, customModel, sendChat = false, clearExtensionPrompt = true) {
+export async function executeQuietPromptWithModelOverride(extensionName, prompt, customModel, sendChat = false, clearExtensionPrompt = true, options = {}) {
+    const { restorePrompts = true } = options;
     globalThis.rpgTracker_isQuietUpdating = true;
+    globalThis.rpgTracker_activeQuietPrompt = typeof prompt === 'string' ? prompt : '';
     if (window.RPGBridge) {
         window.RPGBridge.isQuietUpdating = true;
     }
@@ -165,10 +173,13 @@ export async function executeQuietPromptWithModelOverride(extensionName, prompt,
         window.fetch = originalFetch;
 
         globalThis.rpgTracker_isQuietUpdating = false;
+        globalThis.rpgTracker_activeQuietPrompt = '';
         if (window.RPGBridge) {
             window.RPGBridge.isQuietUpdating = false;
         }
-        restoreExtensionPromptForCurrentMode(extensionName);
+        if (restorePrompts) {
+            restoreExtensionPromptForCurrentMode(extensionName);
+        }
     }
 }
 
@@ -182,7 +193,7 @@ export function getAvailableModels() {
             return { api: 'default', currentModel: '', models: [] };
         }
 
-        const context = typeof getContext === 'function' ? getContext() : (window.SillyTavern?.getContext?.() || {});
+        const context = typeof getContext === 'function' ? getContext() : (window.RPGBridge?.getContext?.() || window.SillyTavern?.getContext?.() || {});
         const mainApi = ($('#main_api').val() || window.main_api || context?.main_api || '').toLowerCase();
 
         let activeSource = '';

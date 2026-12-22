@@ -4,7 +4,7 @@ import styles from './SnapshotModal.module.css';
 import { buildSnapshotPayload, generateSnapshotTag } from './SnapshotCore';
 import ModalLayout from '../ModalLayout';
 import { resolveMessageIndex, sanitizeTrackerData, resolveActiveSwipeId, stripPromptSettings } from '../core/JSONTracker';
-import { deepClone } from '../core/StateHelpers';
+import { deepClone, getRPGContext } from '../core/StateHelpers';
 import { findChatMessageElement, cleanAllMessageTrackerTags } from './MessageCardRenderer';
 
 export default function SnapshotModal() {
@@ -270,7 +270,7 @@ export default function SnapshotModal() {
   };
 
   const handleAttach = async () => {
-    const context = window.SillyTavern?.getContext?.();
+    const context = getRPGContext();
     if (!context || !Array.isArray(context.chat)) return;
 
     let finalPayload;
@@ -407,7 +407,7 @@ export default function SnapshotModal() {
   };
 
   const handleClearSingleMessage = async () => {
-    const context = window.SillyTavern?.getContext?.();
+    const context = getRPGContext();
     if (!context || !Array.isArray(context.chat)) return;
 
     const { mesId, sendDate, turnId } = snapshotModalData;

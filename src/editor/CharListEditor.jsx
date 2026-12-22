@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRPG } from '../core/RPGControl';
 import styles from './CharListEditor.module.css';
 import { getDefaultCharacters, createDefaultCharacter } from '../core/PromptSchema';
+import { getRPGContext } from '../core/StateHelpers';
 import {
   getNextCharacterId,
   reindexCharactersSequentially,
@@ -54,10 +55,13 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
     });
   }, [updateSettings]);
 
+  const settingsPresetsRef = useRef(settings.presets);
+  settingsPresetsRef.current = settings.presets;
+
   useEffect(() => {
     presetStore.refresh()
       .then((result) => {
-        if (result?.presets) {
+        if (result?.presets && JSON.stringify(result.presets) !== JSON.stringify(settingsPresetsRef.current || [])) {
           updateSettings({ presets: result.presets });
         }
       })
@@ -258,7 +262,7 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
       pruneCustomAvatars(activeCharIds);
     }
 
-    const context = window.SillyTavern?.getContext?.();
+    const context = getRPGContext();
     if (context && Array.isArray(context.chat)) {
       const isChanged = syncChatHistoryCharacterIds(context.chat, reindexedChars);
       if (isChanged && window.RPGBridge?.saveChat) {
@@ -492,7 +496,7 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
       pruneCustomAvatars(activeCharIds);
     }
 
-    const context = window.SillyTavern?.getContext?.();
+    const context = getRPGContext();
     if (context && Array.isArray(context.chat)) {
       const isChanged = syncChatHistoryCharacterIds(context.chat, reindexedChars);
       if (isChanged && window.RPGBridge?.saveChat) {

@@ -1,15 +1,56 @@
 import React from 'react';
 import { useRPG } from '../core/RPGControl';
 import styles from './WorldSection.module.css';
-import { AutoGrowingTextArea } from '../utils';
+import { AutoGrowingTextArea, ToggleSwitch, AccordionArrow } from '../utils';
 import { LockIcon } from '../Icons';
 
 export default function WorldSection() {
-  const { trackerData, updateTrackerData, patchWorldField, promptSettings } = useRPG();
+  const {
+    trackerData,
+    updateTrackerData,
+    patchWorldField,
+    promptSettings,
+    wiTriggers,
+    updateWiTriggers,
+    uiState,
+    updateUiState
+  } = useRPG();
 
   const worldState = trackerData.worldState || { date: '', time: '', location: '', weather: '', events: [] };
   const worldStateLocks = trackerData.worldStateLocks || { date: false, time: false, location: false, weather: false };
   const events = Array.isArray(worldState.events) ? worldState.events : [];
+  const triggerList = Array.isArray(wiTriggers) ? wiTriggers : [];
+
+  const isTriggersOpen = uiState?.worldTriggersCollapsed !== true;
+  const isEventsOpen = uiState?.worldEventsCollapsed !== true;
+
+  const toggleTriggersOpen = () => {
+    updateUiState({ worldTriggersCollapsed: isTriggersOpen });
+  };
+
+  const toggleEventsOpen = () => {
+    updateUiState({ worldEventsCollapsed: isEventsOpen });
+  };
+
+  const handleAddTrigger = () => {
+    const next = [
+      ...triggerList,
+      { id: `wi_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`, enabled: true, keywords: '' }
+    ];
+    updateWiTriggers(next);
+    if (!isTriggersOpen) {
+      updateUiState({ worldTriggersCollapsed: false });
+    }
+  };
+
+  const handleTriggerChange = (index, updates) => {
+    const next = triggerList.map((item, idx) => (idx === index ? { ...item, ...updates } : item));
+    updateWiTriggers(next);
+  };
+
+  const handleDeleteTrigger = (index) => {
+    updateWiTriggers(triggerList.filter((_, idx) => idx !== index));
+  };
 
   const guidePrompts = promptSettings?.guidePrompts || trackerData?.guidePrompts || [];
   const isEnabled = (id) => {
@@ -57,6 +98,9 @@ export default function WorldSection() {
       patchWorldField(['events'], [...events, newEvent]);
     } else {
       handleUpdate({ events: [...events, newEvent] });
+    }
+    if (!isEventsOpen) {
+      updateUiState({ worldEventsCollapsed: false });
     }
   };
 
@@ -158,54 +202,107 @@ export default function WorldSection() {
         </div>
       </div>
 
+      {/* World Info Triggers Section */}
+      <div className={styles.eventsSection}>
+        <div className={styles.sectionHeader}>
+          <div className={styles.collapsibleHeaderLeft} onClick={toggleTriggersOpen}>
+            <AccordionArrow isExpanded={isTriggersOpen} />
+            <span className={styles.eventsSectionTitle}>World Info Triggers</span>
+          </div>
+          <button type="button" className="rpg-btn-sm" onClick={handleAddTrigger}>
+            + Add Trigger
+          </button>
+        </div>
+
+        {isTriggersOpen && (
+          <div className={styles.eventsList}>
+            {triggerList.length === 0 ? (
+              <p className="rpg-empty-text">No World Info triggers.</p>
+            ) : (
+              triggerList.map((trig, idx) => (
+                <div key={trig.id || idx} className={styles.eventBlock}>
+                  <div className={styles.eventHeaderRow}>
+                    <ToggleSwitch
+                      checked={Boolean(trig.enabled)}
+                      onChange={(checked) => handleTriggerChange(idx, { enabled: checked })}
+                      title="Include keywords in World Info scan"
+                    />
+                    <button
+                      type="button"
+                      className="rpg-btn-del-text"
+                      onClick={() => handleDeleteTrigger(idx)}
+                      title="Remove Trigger"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <AutoGrowingTextArea
+                    className={styles.eventDescTextarea}
+                    value={trig.keywords || ''}
+                    onChange={(text) => handleTriggerChange(idx, { keywords: text })}
+                    placeholder="Trigger keywords..."
+                  />
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
       {/* World Events Section */}
       {isEnabled('world_events') && (
         <div className={styles.eventsSection}>
           <div className={styles.sectionHeader}>
-            <span className={styles.eventsSectionTitle}>World Events</span>
+            <div className={styles.collapsibleHeaderLeft} onClick={toggleEventsOpen}>
+              <AccordionArrow isExpanded={isEventsOpen} />
+              <span className={styles.eventsSectionTitle}>World Events</span>
+            </div>
             <button type="button" className="rpg-btn-sm" onClick={handleAddEvent}>
               + Add Event
             </button>
           </div>
 
-          <div className={styles.eventsList}>
-            {events.length === 0 ? (
-              <p className="rpg-empty-text">No recorded events.</p>
-            ) : (
-              events.map((evtObj, idx) => {
-                return (
-                  <div key={evtObj.id || idx} className={styles.eventBlock}>
-                    <div className={styles.eventHeaderRow}>
-                      <span className={styles.eventNumber}>Event {idx + 1}</span>
-                      <button
-                        type="button"
-                        className="rpg-btn-del-text"
-                        onClick={() => handleDeleteEvent(idx)}
-                        title="Remove Event"
-                      >
-                        ×
-                      </button>
+          {isEventsOpen && (
+            <div className={styles.eventsList}>
+              {events.length === 0 ? (
+                <p className="rpg-empty-text">No recorded events.</p>
+              ) : (
+                events.map((evtObj, idx) => {
+                  return (
+                    <div key={evtObj.id || idx} className={styles.eventBlock}>
+                      <div className={styles.eventHeaderRow}>
+                        <span className={styles.eventNumber}>Event {idx + 1}</span>
+                        <button
+                          type="button"
+                          className="rpg-btn-del-text"
+                          onClick={() => handleDeleteEvent(idx)}
+                          title="Remove Event"
+                        >
+                          ×
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        className={styles.eventTitleInput}
+                        value={evtObj.name || ''}
+                        onChange={(e) => handleEventChange(idx, 'name', e.target.value)}
+                        placeholder="Event Title..."
+                      />
+
+                      <AutoGrowingTextArea
+                        className={styles.eventDescTextarea}
+                        value={evtObj.desc || ''}
+                        onChange={(text) => handleEventChange(idx, 'desc', text)}
+                        placeholder="Describe event..."
+                      />
                     </div>
-
-                    <input
-                      type="text"
-                      className={styles.eventTitleInput}
-                      value={evtObj.name || ''}
-                      onChange={(e) => handleEventChange(idx, 'name', e.target.value)}
-                      placeholder="Event Title..."
-                    />
-
-                    <AutoGrowingTextArea
-                      className={styles.eventDescTextarea}
-                      value={evtObj.desc || ''}
-                      onChange={(text) => handleEventChange(idx, 'desc', text)}
-                      placeholder="Describe event..."
-                    />
-                  </div>
-                );
-              })
-            )}
-          </div>
+                  );
+                })
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

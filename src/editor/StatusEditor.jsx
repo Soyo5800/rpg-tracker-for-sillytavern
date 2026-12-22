@@ -7,7 +7,7 @@ import {
   migrateCharacterSchema,
   isBase64Image
 } from '../core/JSONTracker';
-import { setNestedValue, deepClone } from '../core/StateHelpers';
+import { setNestedValue, deepClone, getRPGContext } from '../core/StateHelpers';
 import { GearIcon } from '../Icons';
 import { DEFAULT_STATUS_SCHEMAS, DEFAULT_STATUS, DEFAULT_PROFILE, DEFAULT_PROFILE_LOCKS, getDefaultCharacters } from '../core/PromptSchema';
 import { resolveSillyTavernAvatarUrl, buildCharacterSpriteUrl, normalizeCropOffset, extractVisualMetadata } from '../core/AvatarResolver';
@@ -82,7 +82,7 @@ export default function StatusEditor({ charId, initialTab = 'status', onClose })
     return null;
   }
 
-  const context = window.SillyTavern?.getContext?.();
+  const context = getRPGContext();
 
   let liveName = targetChar.name || '';
   let liveAvatarUrl = targetChar.avatarUrl || '';
@@ -704,7 +704,7 @@ export default function StatusEditor({ charId, initialTab = 'status', onClose })
         updateCustomAvatar(charId, pendingAvatarUpdate);
       }
 
-      const stContext = window.SillyTavern?.getContext?.();
+      const stContext = getRPGContext();
       const originalChar = (trackerData.characters || []).find(c => c.id === charId);
       const oldName = originalChar?.name?.trim() || '';
 

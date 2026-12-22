@@ -6,18 +6,32 @@ import { extension_settings } from "../../../../../extensions.js";
  * @param {string} extensionName - Extension directory name.
  */
 export function registerContextInterceptor(extensionName) {
-    const interceptor = function RPGTracker_interceptGeneration(chat, _contextSize, _abort, _type) {
+    const interceptor = function RPGTracker_interceptGeneration(chat, _contextSize, _abort, type) {
         if (!Array.isArray(chat) || chat.length === 0) return;
 
         const isMyQuiet = Boolean(globalThis.rpgTracker_isQuietUpdating || window.RPGBridge?.isQuietUpdating);
         if (!isMyQuiet) return;
+        if (type && type !== 'quiet') return;
 
         const settings = window.RPGBridge?.latestSettings || extension_settings[extensionName] || extension_settings['rpg-tracker-for-sillytavern'] || {};
         const rawLimit = settings.contextMessageLimit;
         const limit = (rawLimit !== undefined && rawLimit !== null && !isNaN(Number(rawLimit))) ? Math.max(0, Number(rawLimit)) : 4;
 
-        const instructionMessage = chat[chat.length - 1];
-        const historyMessages = chat.slice(0, chat.length - 1);
+        // Only preserve the trailing message when it is actually our quiet instruction prompt,
+        // not a regular chat message or previous [RPG Tracker] system notice.
+        const activeQuietPrompt = typeof globalThis.rpgTracker_activeQuietPrompt === 'string'
+            ? globalThis.rpgTracker_activeQuietPrompt.trim()
+            : '';
+        const lastMsg = chat[chat.length - 1];
+        const lastIsQuietInstruction = Boolean(
+            lastMsg && (
+                lastMsg.extra?.type === 'quiet' ||
+                (activeQuietPrompt && typeof lastMsg.mes === 'string' && lastMsg.mes.trim() === activeQuietPrompt)
+            )
+        );
+
+        const instructionMessage = lastIsQuietInstruction ? lastMsg : null;
+        const historyMessages = lastIsQuietInstruction ? chat.slice(0, chat.length - 1) : chat;
 
         const validChatMessages = historyMessages.filter(msg => {
             if (!msg) return false;

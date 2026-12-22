@@ -83,7 +83,7 @@ export function syncRpgTrackerRegex(enabled) {
         return true;
     });
 
-    const flexibleJsonRegex = '<!--RPG_TRACKER\\s*(?:```(?:json|markdown)?\\s*\\n?)?\\{[\\s\\S]*?(?:\"[sS]tatus\"|\"[sS]tatus[sS]chema\"|\"[sS]tats\"|\"[pP]rofile\"|\"[iI]nventory\"|\"[qQ]uests\"|\"[cC]haracter [nN]ame\"|\"[wW]orld\"|\"[rR]elations\"|\"[eE]vents\")[\\s\\S]*?\\}(?:\\s*\\n?```)?\\s*-->\\s*';
+    const flexibleJsonRegex = '<!--\\s*RPG_TRACKER:?\\s*(?:```(?:json|markdown)?\\s*\\n?)?\\{[\\s\\S]*?(?:\"[sS]tatus\"|\"[sS]tatus[sS]chema\"|\"[sS]tats\"|\"[pP]rofile\"|\"[iI]nventory\"|\"[qQ]uests\"|\"[cC]haracter [nN]ame\"|\"[wW]orld\"|\"[rR]elations\"|\"[eE]vents\"|\"[eE]xpression\"|\"[eE]motion\"|\"[mM]ood\")[\\s\\S]*?\\}(?:\\s*\\n?```)?\\s*-->\\s*';
 
     let script = extension_settings.regex.find(s => s.id === 'rpg_tracker_json_stripper');
     if (!script) {
@@ -135,12 +135,12 @@ export async function loadSettings(extensionName) {
         if (restored) {
             Object.assign(extension_settings[extensionName], restored);
         } else {
-            Object.assign(extension_settings[extensionName], defaultSettings);
+            Object.assign(extension_settings[extensionName], JSON.parse(JSON.stringify(defaultSettings)));
         }
     } else {
         Object.keys(defaultSettings).forEach(key => {
             if (extension_settings[extensionName][key] === undefined) {
-                extension_settings[extensionName][key] = defaultSettings[key];
+                extension_settings[extensionName][key] = JSON.parse(JSON.stringify(defaultSettings[key]));
             }
         });
     }

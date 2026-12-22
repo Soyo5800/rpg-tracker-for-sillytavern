@@ -186,10 +186,15 @@ export function getAppliedDelta(before, after) {
     const beforeWorld = before?.worldState || {};
     const afterWorld = after.worldState || {};
     const world = changedFields(beforeWorld, afterWorld, ['date', 'time', 'weather', 'location']);
-    const events = (afterWorld.events || []).filter(event => {
-        const previous = matchingEntry(beforeWorld.events, event);
+    const beforeEvents = Array.isArray(beforeWorld.events) ? beforeWorld.events : [];
+    const afterEvents = Array.isArray(afterWorld.events) ? afterWorld.events : [];
+    const changedEvents = afterEvents.filter(event => {
+        const previous = matchingEntry(beforeEvents, event);
         return !previous || !same(previous, event, true);
     }).map(clone);
+    const removedEvents = beforeEvents.filter(prevEvent => !matchingEntry(afterEvents, prevEvent))
+        .map(prevEvent => ({ ...clone(prevEvent), deleted: true }));
+    const events = [...changedEvents, ...removedEvents];
     if (events.length) world.events = events;
     if (Object.keys(world).length) delta.World = world;
 

@@ -53,16 +53,16 @@ export const DEFAULT_WORLD_SCHEMA = {
 };
 
 export const DEFAULT_GUIDE_PROMPTS = [
-  { id: 'status', name: 'Update Status', prompt: 'Update active status parameters based on action outcomes, damage taken, or roleplay events in the chat.', enabled: true },
-  { id: 'profile', name: 'Update Profile', prompt: 'Dynamically generate, update, or remove unlocked profile fields and parameters based on character cards, user persona, or chat context.', enabled: true },
-  { id: 'relations', name: 'Update Relations', prompt: 'Reflect changes in emotions, relationship metrics, and impressions. For targets with an existing character card, update only this character\'s perspective. For minor NPCs without separate cards, you may update "targetDescription" and "targetMetrics" directly.', enabled: true },
-  { id: 'inventory', name: 'Update Inventory', prompt: 'If any items or equipment are acquired or lost, update the inventory and storage accordingly. Applicable ONLY to the active player character.', enabled: true },
-  { id: 'quests', name: 'Update Quests', prompt: 'If there is progress or a change in ongoing quests, update the quest list. Use status "ACTIVE" or "COMPLETED" to reflect progress. Applicable ONLY to the active player character.', enabled: true },
-  { id: 'world_date', name: 'Update Date', prompt: 'Update world date ONLY if the narrative explicitly indicates that days or nights have passed (e.g. overnight rest, long journey). Otherwise, omit.', enabled: true },
-  { id: 'world_time', name: 'Update Time', prompt: 'Update world time ONLY if the narrative explicitly states an elapsed duration (e.g. "two hours later", resting) or names a specific time of day. Never advance time for standard dialogues or short actions.', enabled: true },
-  { id: 'world_weather', name: 'Update Weather', prompt: 'Update world weather ONLY if environmental conditions change in the story.', enabled: true },
-  { id: 'world_location', name: 'Update Location', prompt: 'Update world location if characters have moved to a different place.', enabled: true },
-  { id: 'world_events', name: 'Update Events', prompt: 'Update world events if new occurrences arise or ongoing situations resolve. Keep event names consistent to modify existing events instead of duplicating them.', enabled: true }
+  { id: 'status', name: 'Update Status', prompt: 'status: Update existing stats from chat events (use exact names and bounds).', enabled: true },
+  { id: 'profile', name: 'Update Profile', prompt: 'profile: Update unlocked narrative traits only (no numeric game stats).', enabled: true },
+  { id: 'relations', name: 'Update Relations', prompt: 'relations: Update feelings/metrics. Use targetDescription/targetMetrics ONLY for minor NPCs without their own card.', enabled: true },
+  { id: 'inventory', name: 'Update Inventory', prompt: 'inventory (player only): Add/update changed items. Non-currency qty 0 removes; currency qty 0 stays. Equipment null/"Empty" unequips.', enabled: true },
+  { id: 'quests', name: 'Update Quests', prompt: 'quests (player only): Update quest progress using status "ACTIVE" or "COMPLETED".', enabled: true },
+  { id: 'world_date', name: 'Update Date', prompt: 'World.date: Change ONLY if days explicitly passed.', enabled: true },
+  { id: 'world_time', name: 'Update Time', prompt: 'World.time: Change ONLY if elapsed duration or explicit time is stated.', enabled: true },
+  { id: 'world_weather', name: 'Update Weather', prompt: 'World.weather: Change ONLY if weather actually changed.', enabled: true },
+  { id: 'world_location', name: 'Update Location', prompt: 'World.location: Change when characters move elsewhere.', enabled: true },
+  { id: 'world_events', name: 'Update Events', prompt: 'World.events: Keep names consistent to update; add new ones; remove resolved ones with {"name":"...","deleted":true}.', enabled: true }
 ];
 
 export const DEFAULT_PROFILE = { Race: '', Height: '', Appearance: '' };
@@ -123,95 +123,68 @@ export const getDefaultCharacters = () => {
   return [createDefaultCharacter({ id: 'char_user', name: 'New', activePlayer: true })];
 };
 
-export const DEFAULT_ADD_CHAR_PROMPT = `Based on the chat log, create a profile for the character.
-CRITICAL CONSTRAINTS:
-1. 'status': Put ALL numerical/integer status parameters and variables used for rolls, mechanics, or tests (e.g., Strength, Agility, Level, etc.) inside the 'status' object. Formatted as "value (type: integer, min: 0, max: 100)".
-2. 'profile': Keep 'profile' EXCLUSIVELY for text-based, non-numerical descriptions (e.g., Race, Gender, Height, Appearance, Personality, Background). NEVER put numerical status parameters here.
-3. 'inventory' & 'quests': Non-player characters must NEVER possess inventory or quests objects. Omit them entirely.
-Create suitable status, profile features, and relations (including 'targetDescription' to define what the target thinks about this character) that fit their role. Return the result as a JSON block wrapped in an HTML comment with the identifier RPG_TRACKER.`;
+export const DEFAULT_ADD_CHAR_PROMPT = `Create a tracker profile for this NPC based on the chat log.
+- status: ALL numeric/mechanical stats formatted as "value (type: integer, min: 0, max: 100)".
+- profile: Text-only traits (Race, Gender, Height, Appearance, Personality, Background). No numbers/stats here.
+- relations: Feelings/impressions (may include targetDescription/targetMetrics).
+- Omit inventory and quests completely for NPCs.
+Output ONLY the \`<!--RPG_TRACKER\` JSON block.`;
 
-export const DEFAULT_ADD_PLAYER_CHAR_PROMPT = `Based on the chat log, create a profile for the player character.
-CRITICAL CONSTRAINTS:
-1. 'status': Put ALL numerical/integer status parameters and variables used for rolls, mechanics, or tests (e.g., Strength, Agility, Level, etc.) inside the 'status' object. Formatted as "value (type: integer, min: 0, max: 100)".
-2. 'profile': Keep 'profile' EXCLUSIVELY for text-based, non-numerical descriptions (e.g., Race, Gender, Height, Appearance, Personality, Background). NEVER put numerical status parameters here.
-3. 'inventory': Generate starting items. Differentiate item types:
-   - "general": Standard items with 'quantity' and 'desc'.
-   - "currency": Wealth items (e.g. Gold) with only 'quantity' (amount) and no desc.
-   - "asset": Valuable properties (e.g. House) with 'assetValue' (object containing amount and currencyName) and 'desc'.
-   Any storage container equipped in an equipment slot must have 'isContainer: true' and a matching 'storageKey' referring to the storage key.
-Create suitable status, profile features, relations, starting inventory, and initial quests that fit their role. Return the result as a JSON block wrapped in an HTML comment with the identifier RPG_TRACKER.`;
+export const DEFAULT_ADD_PLAYER_CHAR_PROMPT = `Create a tracker profile for this player character based on the chat log.
+- status: ALL numeric/mechanical stats formatted as "value (type: integer, min: 0, max: 100)".
+- profile: Text-only traits (Race, Gender, Height, Appearance, Personality, Background). No numbers/stats here.
+- inventory: Starting items using type "general" (quantity, desc), "currency" (quantity only), or "asset" (assetValue: {amount, currencyName}, desc). Equipped containers need isContainer: true and matching storageKey.
+- quests: Initial main/side quests with status "ACTIVE".
+Output ONLY the \`<!--RPG_TRACKER\` JSON block.`;
 
-export const DEFAULT_CYOA_PROMPT = "CYOA Mode: Act as an interactive adventure where you present choices to the player at the end of each response.";
-export const DEFAULT_WEATHER_PROMPT = "Dynamic Weather: Include weather changes and environmental descriptions.";
-export const DEFAULT_WORLD_EVENTS_PROMPT = "World Events: Generate random world events that affect the current situation.";
+export const DEFAULT_CYOA_PROMPT = "CYOA Mode: End each response with concise interactive choices for the player.";
+export const DEFAULT_WEATHER_PROMPT = "Dynamic Weather: Naturally reflect weather changes and atmospheric details in the scene.";
+export const DEFAULT_WORLD_EVENTS_PROMPT = "World Events: Introduce relevant world events that shape the current situation.";
 
-export const DEFAULT_PROMPT_HEADER_MERGED = `[RPG STATUS TRACKER SYSTEM]
-Act as the Game Master. Before writing your narrative roleplay response, output a DELTA PATCH JSON wrapped in an HTML comment (\`<!--RPG_TRACKER\` ... \`-->\`).
-CRITICAL: The provided reference represents the BASELINE status before current events. Output ONLY fields that have actually CHANGED during this turn. Completely omit unchanged parameters.
-Strictly follow this layout:`;
+export const DEFAULT_PROMPT_HEADER_MERGED = `[RPG STATUS TRACKER]
+Before your narrative reply, output a JSON DELTA PATCH inside \`<!--RPG_TRACKER\` ... \`-->\`.
+The baseline reflects the state BEFORE this turn. Output ONLY changed fields using this layout:`;
 
-export const DEFAULT_PROMPT_FOOTER_MERGED = `[SYSTEM RULES & DELTA GUIDELINES]
-1. DELTA PATCHING PRINCIPLES:
-   - Output ONLY values, metrics, or items that changed, were acquired, or were lost during this turn.
-   - If a status parameter, profile description, item, or entire category remains unchanged from the baseline reference, completely OMIT it.
-   - Do NOT output empty objects (e.g. "inventory": {}, "World": {}).
-   - Do NOT output placeholder tags (e.g. "<new_value...>"). Output concrete updated values only.
+export const DEFAULT_PROMPT_FOOTER_MERGED = `[TRACKER RULES]
+- Delta only: Omit unchanged fields and empty objects. Output concrete values (no placeholders).
+- Absolute numbers: Always output NEW final values (e.g. HP 100 → -15 becomes "HP": 85, NOT "-15").
+- Strict scope: Update ONLY characters already in the baseline (plus "World") and ONLY existing status parameters. Never create new characters or stats.
+- Locks & bounds: Respect Min/Max ranges and NEVER modify anything in '_lockedFields'.
+- Concise text: Keep text values brief; date/time stay unchanged unless significant time explicitly passed.`;
 
-2. CATEGORY SEPARATION & REASONING:
-   - 'status': Strictly for numerical game-mechanics parameters (HP, MP, Fatigue, Level).
-   - 'profile': Exclusively for narrative text traits (Race, Appearance, Titles). NEVER place numbers or game stats here.
-   - 'relations': Track emotions and relationship metrics. For main characters with separate cards, update only this character's side. Use 'targetDescription' and 'targetMetrics' ONLY for minor NPCs without separate cards.
-   - 'inventory' & 'quests': Tracked EXCLUSIVELY for the active player character (activePlayer: true). NEVER generate or patch inventory or quests for non-player NPCs.
+export const DEFAULT_PROMPT_HEADER_SEP = `[RPG STATUS TRACKER]
+Output ONLY a JSON DELTA PATCH inside \`<!--RPG_TRACKER\` ... \`-->\`.
+The baseline reflects the state BEFORE recent chat events. Output ONLY changed fields using this layout:`;
 
-3. WORLD STATE & TIME PRESERVATION (STRICT):
-   - Date and Time are STATIC by default.
-   - Do NOT advance time or change date unless the narrative explicitly states that significant time elapsed (e.g. "three hours later", sleeping overnight, multi-day travel). Standard conversation and immediate combat rounds NEVER advance time.
-
-4. BOUNDARY & LOCK ENFORCEMENT:
-   - Strictly respect Min and Max limits for all parameters and metrics. Clamp values at boundaries; never exceed limits.
-   - Keep text parameter values concise.
-   - Absolutely DO NOT modify, overwrite, or delete any property listed under '_lockedFields'.`;
-
-export const DEFAULT_PROMPT_HEADER_SEP = `[RPG STATUS TRACKER SYSTEM]
-Output ONLY a JSON code block wrapped inside an HTML comment with the 'RPG_TRACKER' identifier.
-CRITICAL: The provided reference represents the BASELINE status before the recent chat events. Output a DELTA PATCH containing ONLY parameters or fields that have CHANGED in the recent chat log.
-Strictly follow this layout:`;
-
-export const DEFAULT_PROMPT_FOOTER_SEP = `[SYSTEM RULES & DELTA GUIDELINES]
-1. DELTA PATCHING PRINCIPLES:
-   - Output ONLY parameters, metrics, or items that changed during the recent chat log.
-   - If a parameter, profile description, or item remains unchanged, completely OMIT it.
-   - Do NOT output empty objects or unchanged character blocks.
-   - Do NOT output placeholder tags like "<new_value...>".
-
-2. CATEGORY SEPARATION & REASONING:
-   - 'status': Numerical stats and mechanics only.
-   - 'profile': Narrative text descriptions only.
-   - 'relations': Metrics and emotions. Use 'targetDescription' ONLY for minor NPCs without cards.
-   - 'inventory' & 'quests': Active player character only. Never generate for NPCs.
-
-3. WORLD STATE & TIME PRESERVATION (STRICT):
-   - Date and Time are STATIC by default.
-   - Do NOT advance time or change date unless the chat log explicitly describes substantial time passing.
-
-4. OUTPUT CONSTRAINT (STRICT):
-   - Output ONLY the HTML comment block (\`<!--RPG_TRACKER\` ... \`-->\`).
-   - Absolutely NO conversational filler, roleplay narrative, prefixes, or commentary is allowed.`;
+export const DEFAULT_PROMPT_FOOTER_SEP = `[TRACKER RULES]
+- Delta only: Omit unchanged fields and empty objects. If nothing changed, output {}.
+- Absolute numbers: Always output NEW final values (e.g. HP 100 → -15 becomes "HP": 85, NOT "-15").
+- Strict scope: Update ONLY characters already in the baseline (plus "World") and ONLY existing status parameters. Never create new characters or stats.
+- Locks & bounds: Respect Min/Max ranges and NEVER modify anything in '_lockedFields'.
+- Output ONLY the \`<!--RPG_TRACKER\` ... \`-->\` block. No prose, greetings, or commentary.`;
 
 export const DEFAULT_READONLY_CONTEXT_HEADER = `[CURRENT RPG STATUS CONTEXT]
-The following parameters and world state represent the CURRENT ESTABLISHED REALITY of this scene.
-Use this status as the baseline narrative context for your response.
-
-CRITICAL CONSTRAINTS:
-- Do NOT output any JSON, HTML comments (such as <!--RPG_TRACKER...-->), or code blocks in your response.
-- Do NOT attempt to update these stats in your output.
-- Write your normal story roleplay response only, naturally reflecting the established current status and environment.`;
+This state is the established reality of the scene. Reflect it naturally in your story.
+- Do NOT output any JSON, HTML comments (<!--RPG_TRACKER...-->), or stat updates.
+- Write your normal roleplay response only.`;
 
 export const DEFAULT_OUTPUT_ENFORCER = `[OUTPUT MANDATE]
-Provide your delta JSON block wrapped in \`<!--RPG_TRACKER\` and \`-->\` at the start of your turn output, immediately followed by your normal roleplay response narrative.`;
+Start your response with:
+<!--RPG_TRACKER
+\`\`\`json
+{ ... }
+\`\`\`
+-->
+Then immediately write your normal roleplay narrative.`;
 
 export const DEFAULT_OUTPUT_ENFORCER_SEP = `[OUTPUT MANDATE]
-Output ONLY the \`<!--RPG_TRACKER\` ... \`-->\` block containing the delta JSON. Do NOT write any story narrative, conversational filler, or introductory commentary.`;
+Output ONLY:
+<!--RPG_TRACKER
+\`\`\`json
+{ ... }
+\`\`\`
+-->
+Do NOT write any narrative, preamble, or commentary.`;
 
 export const INJECTION_TARGETS = {
   SYSTEM: 'system',
@@ -285,6 +258,7 @@ export const PROMPT_SETTING_KEYS = [
   'systemPromptHeader_separated',
   'systemPromptFooter_separated',
   'outputEnforcerPrompt',
+  'outputEnforcerPrompt_separated',
   'injectionSettings',
   'guidePrompts',
   'worldSchema',
@@ -303,6 +277,7 @@ export const DEFAULT_PROMPT_SETTINGS = {
   systemPromptHeader_separated: DEFAULT_PROMPT_HEADER_SEP,
   systemPromptFooter_separated: DEFAULT_PROMPT_FOOTER_SEP,
   outputEnforcerPrompt: DEFAULT_OUTPUT_ENFORCER,
+  outputEnforcerPrompt_separated: DEFAULT_OUTPUT_ENFORCER_SEP,
   injectionSettings: DEFAULT_INJECTION_SETTINGS,
   guidePrompts: DEFAULT_GUIDE_PROMPTS,
   worldSchema: DEFAULT_WORLD_SCHEMA,

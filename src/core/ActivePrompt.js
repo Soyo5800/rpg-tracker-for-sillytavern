@@ -1,3 +1,4 @@
+import { getRPGContext } from './StateHelpers.js';
 import {
   DEFAULT_CYOA_PROMPT,
   DEFAULT_WEATHER_PROMPT,
@@ -5,7 +6,6 @@ import {
   DEFAULT_PROMPT_HEADER_MERGED,
   DEFAULT_PROMPT_FOOTER_MERGED,
   DEFAULT_READONLY_CONTEXT_HEADER,
-  DEFAULT_OUTPUT_ENFORCER,
   DEFAULT_OUTPUT_ENFORCER_SEP
 } from './PromptSchema.js';
 
@@ -45,9 +45,7 @@ export function isCharacterExpressionActive(char) {
   if (!char || typeof char !== 'object') return false;
   if (char.activeInjection === false) return false;
 
-  const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-    ? window.SillyTavern.getContext()
-    : null;
+  const ctx = getRPGContext();
   const customMeta = ctx?.chatMetadata?.rpgCustomAvatars?.[char.id] || {};
 
   const isFolder = char.isFolder !== undefined ? Boolean(char.isFolder) : (customMeta.isFolder !== false);
@@ -65,19 +63,96 @@ export function isCharacterExpressionActive(char) {
 }
 
 /**
- * Builds static field definitions and guidelines prompt for active characters.
+ * Builds static field definitions, parameter ranges/types, and world format guidelines prompt.
+ * Kept outside the JSON baseline so the model always sees min/max/type and formats even when values are filled.
  */
-export function buildStaticDefinitionsPrompt(trackerData) {
+export function buildStaticDefinitionsPrompt(trackerData, promptSettings = null, options = {}) {
+  const { includeSpecs = false } = options;
   const globalDefs = trackerData?.globalDefinitions || {};
-  const lines = [];
+  const characters = trackerData?.characters || [];
+  const promptConfig = resolvePromptConfig(promptSettings, trackerData);
+  const guidePrompts = promptConfig.guidePrompts || trackerData?.guidePrompts || [];
+  const ms = getMasterSwitches(guidePrompts);
+  const sections = [];
 
+  if (includeSpecs) {
+    const specLines = [];
+    const wSchema = promptConfig.worldSchema || trackerData?.worldSchema || {};
+    const worldFormats = [];
+    if (ms.world_date) worldFormats.push(`date="${wSchema.dateCustom || 'yyyy-mm-dd'}"`);
+    if (ms.world_time) worldFormats.push(`time="${wSchema.timeCustom || '14:30'}"`);
+    if (ms.world_weather) worldFormats.push(`weather="${wSchema.weatherCustom || 'Clear/Cloudy/Rain/Snow'}"`);
+    if (ms.world_location) worldFormats.push(`location="${wSchema.locationCustom || 'Current Location'}"`);
+    if (worldFormats.length > 0) {
+      specLines.push(`- World formats: ${worldFormats.join(', ')}`);
+    }
+
+    characters.forEach(char => {
+      if (char.activeInjection === false) return;
+      const charSpecs = [];
+
+      if (ms.status && Array.isArray(char.statusSchema)) {
+        char.statusSchema.forEach(s => {
+          if (s.isInject === false) return;
+          const label = s.name || s.id;
+          if (s.type === 'text') {
+            charSpecs.push(`${label} (text${s.isLocked ? ', LOCKED' : ''})`);
+          } else {
+            const minVal = s.min !== undefined && s.min !== null ? s.min : 0;
+            const maxVal = s.max !== undefined && s.max !== null ? s.max : 100;
+            charSpecs.push(`${label} (${s.type || 'integer'}, ${minVal}..${maxVal}${s.isLocked ? ', LOCKED' : ''})`);
+          }
+        });
+      }
+
+      const relMetricSpecs = [];
+      if (ms.relations && char.relations) {
+        Object.entries(char.relations).forEach(([targetName, rData]) => {
+          if (rData.isInject === false) return;
+          if (rData.values) {
+            Object.entries(rData.values).forEach(([mName, mVal]) => {
+              const isObj = typeof mVal === 'object' && mVal !== null;
+              const minVal = isObj && mVal.min !== undefined ? mVal.min : -100;
+              const maxVal = isObj && mVal.max !== undefined ? mVal.max : 100;
+              relMetricSpecs.push(`${targetName}.${mName} (${minVal}..${maxVal}${rData.isLocked ? ', LOCKED' : ''})`);
+            });
+          }
+        });
+      }
+
+      const parts = [];
+      if (charSpecs.length > 0) parts.push(`status: ${charSpecs.join(', ')}`);
+      if (relMetricSpecs.length > 0) parts.push(`relations: ${relMetricSpecs.join(', ')}`);
+      if (parts.length > 0) {
+        specLines.push(`- ${char.name} -> ${parts.join(' | ')}`);
+      }
+    });
+
+    if (specLines.length > 0) {
+      sections.push(
+        `\n### PARAMETER RANGES & FORMATS\n` +
+        `Use exact field names, formats, and bounds below. Do NOT invent unlisted status parameters or characters:\n` +
+        `${specLines.join('\n')}\n`
+      );
+    }
+  }
+
+  const statNameById = new Map();
+  characters.forEach(char => {
+    (char.statusSchema || []).forEach(s => {
+      if (s?.id && s?.name) statNameById.set(s.id, s.name);
+    });
+  });
+
+  const defLines = [];
   Object.entries(globalDefs).forEach(([key, guide]) => {
     if (guide && guide.trim() !== '') {
       let prefix = '';
       let fieldName = '';
       if (key.startsWith('status_')) {
         prefix = 'Status';
-        fieldName = key.replace('status_', '');
+        const rawId = key.replace('status_', '');
+        fieldName = statNameById.get(rawId) || rawId;
       } else if (key.startsWith('profile_')) {
         prefix = 'Profile';
         fieldName = key.replace('profile_', '');
@@ -87,16 +162,20 @@ export function buildStaticDefinitionsPrompt(trackerData) {
       }
 
       if (prefix) {
-        lines.push(`[${prefix}: ${fieldName}] Guide: ${guide.trim()}`);
+        defLines.push(`[${prefix}: ${fieldName}] Guide: ${guide.trim()}`);
       }
     }
   });
 
-  if (lines.length === 0) return '';
+  if (defLines.length > 0) {
+    sections.push(
+      `\n### RPG TRACKER - STATUS DEFINITIONS\n` +
+      `The following parameters govern active characters. Interpret behaviors based on these guidelines:\n` +
+      `${defLines.join('\n')}\n`
+    );
+  }
 
-  return `\n### RPG TRACKER - STATUS DEFINITIONS\n` +
-    `The following parameters govern active characters. Interpret behaviors based on these guidelines:\n` +
-    `${lines.join('\n')}\n`;
+  return sections.join('\n');
 }
 
 /**
@@ -107,9 +186,7 @@ export function buildExpressionRulesPrompt(trackerData) {
   const characters = trackerData?.characters || [];
   const lines = [];
 
-  const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-    ? window.SillyTavern.getContext()
-    : null;
+  const ctx = getRPGContext();
   const customAvatars = ctx?.chatMetadata?.rpgCustomAvatars || {};
 
   characters.forEach(char => {
@@ -176,7 +253,8 @@ export function getMasterSwitches(guidePrompts = []) {
 /**
  * Generates dynamic JSON delta schema example block for prompting.
  */
-export function getDynamicSchemaExample(trackerData, forcePlayer = null, promptSettings = null) {
+export function getDynamicSchemaExample(trackerData, forcePlayer = null, promptSettings = null, options = {}) {
+  const { includeWorld = true } = options;
   const promptConfig = resolvePromptConfig(promptSettings, trackerData);
   const guidePrompts = promptConfig.guidePrompts || trackerData?.guidePrompts || [];
   const characters = trackerData?.characters || [];
@@ -211,10 +289,35 @@ export function getDynamicSchemaExample(trackerData, forcePlayer = null, promptS
   }
 
   if (ms.status) {
-    charSchema.status = {
-      "HP": 85,
-      "Fatigue": 15
-    };
+    const exampleStatus = {};
+    const activeSchema = Array.isArray(activeChar?.statusSchema)
+      ? activeChar.statusSchema.filter(s => s && s.isInject !== false)
+      : [];
+
+    if (activeSchema.length > 0) {
+      activeSchema.slice(0, 2).forEach(s => {
+        const key = s.name || s.id;
+        if (s.type === 'text') {
+          exampleStatus[key] = "Updated condition";
+        } else {
+          const curVal = activeChar.status?.[s.id];
+          const minVal = s.min !== undefined && s.min !== null ? Number(s.min) : 0;
+          const maxVal = s.max !== undefined && s.max !== null ? Number(s.max) : 100;
+          if (typeof curVal === 'number' && !isNaN(curVal)) {
+            exampleStatus[key] = curVal > minVal ? Math.max(minVal, curVal - 1) : Math.min(maxVal, curVal + 1);
+          } else {
+            exampleStatus[key] = Math.min(maxVal, Math.max(minVal, minVal + 1));
+          }
+        }
+      });
+    } else {
+      exampleStatus["HP"] = 85;
+      exampleStatus["Fatigue"] = 15;
+    }
+
+    if (Object.keys(exampleStatus).length > 0) {
+      charSchema.status = exampleStatus;
+    }
   }
 
   if (ms.profile) {
@@ -253,9 +356,11 @@ export function getDynamicSchemaExample(trackerData, forcePlayer = null, promptS
   };
 
   const worldFields = {};
-  if (ms.world_location) worldFields["location"] = "Tavern";
-  if (ms.world_weather) worldFields["weather"] = "Rainy";
-  if (ms.world_events) worldFields["events"] = [{ "name": "Festival Approaching", "desc": "Town prepares for celebrations." }];
+  if (includeWorld) {
+    if (ms.world_location) worldFields["location"] = "Tavern";
+    if (ms.world_weather) worldFields["weather"] = "Rainy";
+    if (ms.world_events) worldFields["events"] = [{ "name": "Festival Approaching", "desc": "Town prepares for celebrations." }];
+  }
 
   if (Object.keys(worldFields).length > 0) {
     fullSchema["World"] = worldFields;
@@ -277,26 +382,31 @@ function serializeStatusState(trackerData, options = {}) {
 
   if (trackerData?.worldState) {
     const ws = trackerData.worldState;
-    const wSchema = promptConfig.worldSchema || trackerData.worldSchema || {};
+    const wLocks = trackerData.worldStateLocks || {};
     const worldFields = {};
+    const worldLockedFields = [];
 
     const hasValue = (val) => val !== undefined && val !== null && String(val).trim() !== '';
 
     if (ms.world_date) {
       if (hasValue(ws.date)) worldFields.date = ws.date;
-      else if (includePlaceholders) worldFields.date = `<new_value (format: ${wSchema.dateCustom || 'yyyy-mm-dd'})>`;
+      else if (includePlaceholders) worldFields.date = '';
+      if (includeLockedFields && wLocks.date) worldLockedFields.push('date');
     }
     if (ms.world_time) {
       if (hasValue(ws.time)) worldFields.time = ws.time;
-      else if (includePlaceholders) worldFields.time = `<new_value (format: ${wSchema.timeCustom || '14:30'})>`;
+      else if (includePlaceholders) worldFields.time = '';
+      if (includeLockedFields && wLocks.time) worldLockedFields.push('time');
     }
     if (ms.world_weather) {
       if (hasValue(ws.weather)) worldFields.weather = ws.weather;
-      else if (includePlaceholders) worldFields.weather = `<new_value (format: ${wSchema.weatherCustom || 'Clear/Cloudy...'})>`;
+      else if (includePlaceholders) worldFields.weather = '';
+      if (includeLockedFields && wLocks.weather) worldLockedFields.push('weather');
     }
     if (ms.world_location) {
       if (hasValue(ws.location)) worldFields.location = ws.location;
-      else if (includePlaceholders) worldFields.location = `<new_value (format: ${wSchema.locationCustom || 'Current Location'})>`;
+      else if (includePlaceholders) worldFields.location = '';
+      if (includeLockedFields && wLocks.location) worldLockedFields.push('location');
     }
     if (ms.world_events) {
       const eventsList = Array.isArray(ws.events) ? ws.events : [];
@@ -306,9 +416,11 @@ function serializeStatusState(trackerData, options = {}) {
           .filter(e => (e.name && e.name.trim() !== '') || (e.desc && e.desc.trim() !== ''));
 
         if (validEvents.length > 0) worldFields.events = validEvents;
-      } else if (includePlaceholders) {
-        worldFields.events = [{ name: "<new_value (Event name)>", desc: "<new_value (Event description)>" }];
       }
+    }
+
+    if (includeLockedFields && worldLockedFields.length > 0) {
+      worldFields._lockedFields = worldLockedFields;
     }
 
     if (Object.keys(worldFields).length > 0) {
@@ -335,7 +447,7 @@ function serializeStatusState(trackerData, options = {}) {
       if (currentExp && currentExp !== 'default') {
         charInfo.expression = currentExp;
       } else if (includePlaceholders) {
-        charInfo.expression = "<new_value (one of allowed expressions)>";
+        charInfo.expression = '';
       }
     }
 
@@ -352,9 +464,7 @@ function serializeStatusState(trackerData, options = {}) {
         if (hasVal) {
           statusObj[key] = val;
         } else if (includePlaceholders) {
-          const minLimit = schema.min !== undefined ? schema.min : 0;
-          const maxLimit = schema.max !== undefined ? schema.max : 100;
-          statusObj[key] = `<new_value (type: ${schema.type || 'integer'}, min: ${minLimit}, max: ${maxLimit})>`;
+          statusObj[key] = schema.type === 'text' ? '' : null;
         }
 
         if (includeLockedFields && schema.isLocked) {
@@ -377,7 +487,7 @@ function serializeStatusState(trackerData, options = {}) {
         if (hasVal) {
           profileObj[k] = v;
         } else if (includePlaceholders) {
-          profileObj[k] = `<new_value (Describe ${k})>`;
+          profileObj[k] = '';
         }
 
         if (includeLockedFields && profileLocks[k]) {
@@ -404,9 +514,7 @@ function serializeStatusState(trackerData, options = {}) {
             if (hasVal) {
               metrics[mName] = val;
             } else if (includePlaceholders) {
-              const minLimit = isObj && mVal.min !== undefined ? mVal.min : -100;
-              const maxLimit = isObj && mVal.max !== undefined ? mVal.max : 100;
-              metrics[mName] = `<new_value (min: ${minLimit}, max: ${maxLimit})>`;
+              metrics[mName] = null;
             }
           });
         }
@@ -417,7 +525,7 @@ function serializeStatusState(trackerData, options = {}) {
         if (rData.text && rData.text.trim() !== '') {
           relEntry.description = rData.text.trim();
         } else if (includePlaceholders) {
-          relEntry.description = `<new_value (Emotions/impressions toward ${targetName})>`;
+          relEntry.description = '';
         }
 
         const isIndependentChar = existingCharNames.includes(targetName?.trim().toLowerCase());
@@ -425,7 +533,7 @@ function serializeStatusState(trackerData, options = {}) {
           if (rData.targetText && rData.targetText.trim() !== '') {
             relEntry.targetDescription = rData.targetText.trim();
           } else if (includePlaceholders) {
-            relEntry.targetDescription = `<new_value (How ${targetName} feels about this character)>`;
+            relEntry.targetDescription = '';
           }
 
           if (rData.targetValues) {
@@ -438,9 +546,7 @@ function serializeStatusState(trackerData, options = {}) {
               if (hasVal) {
                 targetMetrics[tmName] = val;
               } else if (includePlaceholders) {
-                const minLimit = isObj && tmVal.min !== undefined ? tmVal.min : -100;
-                const maxLimit = isObj && tmVal.max !== undefined ? tmVal.max : 100;
-                targetMetrics[tmName] = `<new_value (min: ${minLimit}, max: ${maxLimit})>`;
+                targetMetrics[tmName] = null;
               }
             });
             if (Object.keys(targetMetrics).length > 0) {
@@ -472,7 +578,7 @@ function serializeStatusState(trackerData, options = {}) {
             if (item && item.name && String(item.name).trim() !== '') {
               if (includePlaceholders) {
                 const itemType = item.type || 'general';
-                const base = { id: item.id, type: itemType, name: item.name };
+                const base = { type: itemType, name: item.name };
                 if (itemType === 'currency') {
                   base.quantity = item.quantity !== undefined ? item.quantity : 0;
                 } else if (itemType === 'asset') {
@@ -521,14 +627,14 @@ function serializeStatusState(trackerData, options = {}) {
             if (includePlaceholders) {
               storageObj[container] = itemList.map(i => {
                 const itemType = i.type || 'general';
-                const base = { id: i.id, type: itemType, name: i.name };
+                const base = { type: itemType, name: i.name };
                 if (itemType === 'currency') {
-                  base.quantity = i.quantity || 0;
+                  base.quantity = i.quantity !== undefined ? i.quantity : 0;
                 } else if (itemType === 'asset') {
                   base.assetValue = i.assetValue || { amount: 0, currencyName: "Gold" };
                   base.desc = i.desc || '';
                 } else {
-                  base.quantity = i.quantity || 1;
+                  base.quantity = i.quantity !== undefined ? i.quantity : 1;
                   base.desc = i.desc || '';
                 }
                 return base;
@@ -571,29 +677,25 @@ function serializeStatusState(trackerData, options = {}) {
         if (includePlaceholders) {
           const mainName = q.main?.name?.trim();
           qObj.main = {
-            name: mainName ? mainName : `<new_value (Active main quest name)>`,
-            description: q.main?.desc?.trim() ? q.main.desc : `<new_value (Quest objective details)>`,
-            status: mainName ? (q.main?.isCompleted ? 'COMPLETED' : 'ACTIVE') : `<new_value ("ACTIVE" or "COMPLETED")>`
+            name: mainName || '',
+            description: q.main?.desc?.trim() ? q.main.desc : '',
+            status: mainName ? (q.main?.isCompleted ? 'COMPLETED' : 'ACTIVE') : ''
           };
           if (includeLockedFields && q.main?.isLocked) lockedFields.push('quests.main');
 
           const sideQuestsList = (Array.isArray(q.sides) ? q.sides : []).filter(
             sq => sq && ((sq.name && sq.name.trim() !== '') || (sq.desc && sq.desc.trim() !== ''))
           );
-          qObj.sideQuests = sideQuestsList.length > 0 ? sideQuestsList.map((sq, qIdx) => {
-            if (includeLockedFields && sq.isLocked) lockedFields.push(`quests.sideQuests.${qIdx}`);
-            return {
-              name: sq.name,
-              description: sq.desc || '',
-              status: sq.isCompleted ? 'COMPLETED' : 'ACTIVE'
-            };
-          }) : [
-            {
-              name: `<new_value (Side quest name)>`,
-              description: `<new_value (Side quest details)>`,
-              status: `<new_value ("ACTIVE" or "COMPLETED")>`
-            }
-          ];
+          if (sideQuestsList.length > 0) {
+            qObj.sideQuests = sideQuestsList.map((sq, qIdx) => {
+              if (includeLockedFields && sq.isLocked) lockedFields.push(`quests.sideQuests.${qIdx}`);
+              return {
+                name: sq.name,
+                description: sq.desc || '',
+                status: sq.isCompleted ? 'COMPLETED' : 'ACTIVE'
+              };
+            });
+          }
         } else {
           if (q.main && q.main.name && q.main.name.trim() !== '') {
             qObj.main = `${q.main.name} (${q.main.isCompleted ? 'COMPLETED' : 'ACTIVE'})`;
@@ -701,7 +803,7 @@ export function buildRulesDefsModule(trackerData, updateMode = 'merged', forcePl
     const readOnlyHeader = promptConfig.systemPrompt_readonly !== undefined
       ? promptConfig.systemPrompt_readonly
       : DEFAULT_READONLY_CONTEXT_HEADER;
-    const staticDefs = buildStaticDefinitionsPrompt(trackerData);
+    const staticDefs = buildStaticDefinitionsPrompt(trackerData, promptConfig, { includeSpecs: false });
 
     return [readOnlyHeader, staticDefs]
       .filter(part => part && part.trim() !== '')
@@ -717,7 +819,7 @@ export function buildRulesDefsModule(trackerData, updateMode = 'merged', forcePl
   const footer = promptConfig.systemPromptFooter_merged !== undefined
     ? promptConfig.systemPromptFooter_merged
     : DEFAULT_PROMPT_FOOTER_MERGED;
-  const staticDefs = buildStaticDefinitionsPrompt(trackerData);
+  const staticDefs = buildStaticDefinitionsPrompt(trackerData, promptConfig, { includeSpecs: true });
 
   return [header, schemaExample, guideSection, expressionRules, footer, staticDefs]
     .filter(part => part && part.trim() !== '')
@@ -776,32 +878,80 @@ export function buildModularPrompts(trackerData, updateMode = 'merged', options 
 }
 
 /**
+ * Resolves the dedicated enforcer directive for manual update / character generation.
+ * Uses outputEnforcerPrompt_separated so edits to the merged-mode enforcer never collide with manual updates.
+ */
+function resolveManualEnforcer(promptConfig) {
+  const sepEnforcer = promptConfig?.outputEnforcerPrompt_separated;
+  if (typeof sepEnforcer === 'string' && sepEnforcer.trim() !== '') {
+    return sepEnforcer.trim();
+  }
+  return DEFAULT_OUTPUT_ENFORCER_SEP;
+}
+
+/**
+ * Builds standalone system prompt and end-of-chat quiet instruction for manual updates and character generation.
+ * Add-ons are intentionally excluded from manual status updates.
+ * Pass options.mode = 'generate' for NPC/Player creation so update-only restrictions and unrelated state dumps are omitted.
+ */
+export function buildManualUpdatePrompts(trackerData, headerPrompt = '', footerPrompt = '', forcePlayer = null, promptSettings = null, options = {}) {
+  const { userInstruction = null, mode = 'update' } = options;
+  const isGenerateMode = mode === 'generate';
+  const promptConfig = resolvePromptConfig(promptSettings, trackerData);
+  const staticDefs = buildStaticDefinitionsPrompt(trackerData, promptConfig, { includeSpecs: !isGenerateMode }) || '';
+  const expressionRules = isGenerateMode ? '' : (buildExpressionRulesPrompt(trackerData) || '');
+  const schemaExample = getDynamicSchemaExample(trackerData, forcePlayer, promptConfig, { includeWorld: !isGenerateMode }) || '';
+  const guideSection = isGenerateMode ? '' : buildGuidePromptsSection(trackerData, promptConfig);
+  const enforcer = resolveManualEnforcer(promptConfig);
+
+  let systemPrompt;
+  if (isGenerateMode) {
+    const existingNames = (trackerData?.characters || [])
+      .filter(c => c && c.name && c.name.trim() !== '')
+      .map(c => c.activePlayer ? `${c.name.trim()} (player)` : c.name.trim());
+    const relationContext = existingNames.length > 0
+      ? `[EXISTING CHARACTERS FOR RELATION CONTEXT]\n${existingNames.join(', ')}`
+      : '';
+
+    systemPrompt = [
+      '[RPG CHARACTER GENERATOR]',
+      'Generate a single new character JSON block wrapped in `<!--RPG_TRACKER` ... `-->` matching this layout. Do NOT include unrelated characters or World updates.',
+      schemaExample,
+      relationContext,
+      staticDefs
+    ].filter(part => part && part.trim() !== '').join('\n\n');
+  } else {
+    const statusReference = buildDynamicValuesPrompt(trackerData, { promptSettings: promptConfig }) || '';
+    systemPrompt = [
+      headerPrompt,
+      schemaExample,
+      statusReference,
+      guideSection,
+      expressionRules,
+      footerPrompt,
+      staticDefs
+    ].filter(part => part && part.trim() !== '').join('\n\n');
+  }
+
+  const taskText = userInstruction
+    ? userInstruction.trim()
+    : 'Compare the recent chat log against the baseline status above and output ONLY changed fields (or {} if nothing changed).';
+
+  const instructionPrompt = [
+    taskText,
+    enforcer
+  ].filter(part => part && part.trim() !== '').join('\n\n');
+
+  return { systemPrompt, instructionPrompt };
+}
+
+/**
  * Builds standalone update prompt specifically for quiet prompt manual updates and character generation.
  */
 export function buildUpdatePromptWrapper(trackerData, headerPrompt = '', footerPrompt = '', forcePlayer = null, promptSettings = null) {
   const promptConfig = resolvePromptConfig(promptSettings, trackerData);
-  const staticDefs = buildStaticDefinitionsPrompt(trackerData) || '';
-  const expressionRules = buildExpressionRulesPrompt(trackerData) || '';
-  const schemaExample = getDynamicSchemaExample(trackerData, forcePlayer, promptConfig) || '';
-  const statusReference = buildDynamicValuesPrompt(trackerData, { promptSettings: promptConfig }) || '';
-  const guideSection = buildGuidePromptsSection(trackerData, promptConfig);
-  const customEnforcer = promptConfig.outputEnforcerPrompt;
-  const enforcer = (
-    typeof customEnforcer === 'string' &&
-    customEnforcer.trim() !== '' &&
-    customEnforcer.trim() !== DEFAULT_OUTPUT_ENFORCER.trim()
-  )
-    ? customEnforcer
-    : DEFAULT_OUTPUT_ENFORCER_SEP;
+  const { systemPrompt } = buildManualUpdatePrompts(trackerData, headerPrompt, footerPrompt, forcePlayer, promptConfig);
+  const enforcer = resolveManualEnforcer(promptConfig);
 
-  return [
-    headerPrompt,
-    schemaExample,
-    statusReference,
-    guideSection,
-    expressionRules,
-    footerPrompt,
-    staticDefs,
-    enforcer
-  ].filter(part => part && part.trim() !== '').join('\n\n');
+  return [systemPrompt, enforcer].filter(part => part && part.trim() !== '').join('\n\n');
 }

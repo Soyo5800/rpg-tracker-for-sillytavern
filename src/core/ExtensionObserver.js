@@ -161,8 +161,9 @@ export function registerChatEvents() {
 
     eventSource.on(event_types.CHAT_CHANGED, () => {
         notifyChange();
-        if (window.RPGBridge && typeof window.RPGBridge.flushSave === 'function') {
-            window.RPGBridge.flushSave();
+        // Cancel any pending debounced save from the previous chat rather than flushing it into the newly opened chat.
+        if (window.RPGBridge && typeof window.RPGBridge.cancelPendingSave === 'function') {
+            window.RPGBridge.cancelPendingSave();
         }
         if (window.RPGBridge && typeof window.RPGBridge.syncFromHistoryOrMeta === 'function') {
             window.RPGBridge.syncFromHistoryOrMeta();

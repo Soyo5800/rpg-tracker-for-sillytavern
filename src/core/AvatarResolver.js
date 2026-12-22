@@ -1,4 +1,5 @@
 import { isBase64Image, sanitizeAvatarUrl, cleanBase64Avatar } from './JSONTracker_Migrator.js';
+import { getRPGContext } from './StateHelpers.js';
 
 /**
  * Encodes individual path segments while preserving directory slashes.
@@ -60,9 +61,7 @@ export function resolveEffectiveCharacterVisual(char, customAvatars = {}) {
 
     const customMeta = customAvatars?.[char.id] || {};
     const isExplicitlyUnsynced = !char.syncedCardType || char.syncedCardType === 'None';
-    const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-        ? window.SillyTavern.getContext()
-        : null;
+    const ctx = getRPGContext();
 
     let displayName = char.name || 'Unnamed';
     if (!isExplicitlyUnsynced && ctx) {
@@ -406,7 +405,7 @@ export function resolveSillyTavernAvatarUrl(avatarFile, type = 'Card') {
 export function hydrateCharacterMetadata(characters, context = null, settings = null) {
     if (!Array.isArray(characters)) return characters;
 
-    const ctx = context || (window.SillyTavern?.getContext ? window.SillyTavern.getContext() : {});
+    const ctx = context || getRPGContext() || {};
     const chatId = ctx.chatId;
     if (!chatId) return characters;
 

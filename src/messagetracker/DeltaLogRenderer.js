@@ -281,8 +281,9 @@ export function buildDeltaLogHtml(delta) {
             if (Array.isArray(updates.events)) {
                 updates.events.forEach((e, idx) => {
                     if (e && typeof e === 'object') {
+                        const isDeleted = e.deleted === true || e.remove === true;
                         const nameStr = e.name ? `<strong>${escapeHtml(e.name)}</strong>` : '';
-                        const descStr = e.desc || e.description ? escapeHtml(e.desc || e.description) : '';
+                        const descStr = isDeleted ? 'Resolved / Removed' : (e.desc || e.description ? escapeHtml(e.desc || e.description) : '');
                         const valStr = [nameStr, descStr].filter(Boolean).join(': ');
                         if (valStr) {
                             items.push(`<li><span class="rpg-msg-card-key">Event ${idx + 1}:</span> <span class="rpg-msg-card-val">${valStr}</span></li>`);

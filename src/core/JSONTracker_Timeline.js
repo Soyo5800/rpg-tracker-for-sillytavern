@@ -347,7 +347,10 @@ function rehydrateCore(chat, isAsync) {
         }
 
         if (deltaPatch && typeof deltaPatch === 'object' && Object.keys(deltaPatch).length > 0) {
-            accumulatedData = applyLLMPatch(accumulatedData, deltaPatch, false, 'patch', true);
+            accumulatedData = applyLLMPatch(accumulatedData, deltaPatch, false, 'patch', true, {
+                allowCreateCharacter: true,
+                allowCreateStatusField: true
+            });
             anyUpdateApplied = true;
         } else if (typeof message.mes === 'string') {
             const { patch } = parseResponse(message.mes);
@@ -356,7 +359,10 @@ function rehydrateCore(chat, isAsync) {
                     accumulatedData = JSON.parse(JSON.stringify(patch));
                 } else {
                     const normPatch = extractNormalizedPatch(patch);
-                    accumulatedData = applyLLMPatch(accumulatedData, normPatch, false, 'patch', true);
+                    accumulatedData = applyLLMPatch(accumulatedData, normPatch, false, 'patch', true, {
+                        allowCreateCharacter: true,
+                        allowCreateStatusField: true
+                    });
                 }
                 anyUpdateApplied = true;
             }
