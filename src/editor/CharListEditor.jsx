@@ -40,6 +40,15 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
   );
 
   const [showDropdown, setShowDropdown] = useState(false);
+  const committedNamesRef = useRef({});
+
+  useEffect(() => {
+    const map = {};
+    (trackerData.characters || []).forEach(c => {
+      if (c?.id) map[c.id] = c.name || '';
+    });
+    committedNamesRef.current = map;
+  }, [trackerData.characters]);
 
   const [currentPresetId, setCurrentPresetId] = useState(trackerData.currentPresetId || '');
   const [currentPresetName, setCurrentPresetName] = useState(trackerData.currentPresetName || 'New Preset');
@@ -70,23 +79,27 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
       });
   }, [presetStore, updateSettings]);
 
-  const applyIdRemapping = useCallback((idMap) => {
-    if (!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) return;
+  const applyIdRemapping = useCallback((idMap, removedIds = null) => {
+    const hasRemoved = Array.isArray(removedIds) && removedIds.length > 0;
+    if ((!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) && !hasRemoved) return;
 
     if (typeof remapCharacterMetadata === 'function') {
-      remapCharacterMetadata(idMap);
+      remapCharacterMetadata(idMap, removedIds);
     }
 
     if (uiState && typeof updateUiState === 'function') {
+      const removedSet = new Set(hasRemoved ? removedIds : []);
       const nextCollapsed = {};
       Object.entries(uiState.collapsedChars || {}).forEach(([key, val]) => {
-        const mappedKey = idMap[key] || key;
+        if (removedSet.has(key)) return;
+        const mappedKey = idMap?.[key] || key;
         nextCollapsed[mappedKey] = val;
       });
 
       const nextTabs = {};
       Object.entries(uiState.activeInlineTabs || {}).forEach(([key, val]) => {
-        const mappedKey = idMap[key] || key;
+        if (removedSet.has(key)) return;
+        const mappedKey = idMap?.[key] || key;
         nextTabs[mappedKey] = val;
       });
 
@@ -95,8 +108,9 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
         const sepIdx = key.indexOf('_');
         if (sepIdx !== -1) {
           const prefixId = key.substring(0, sepIdx);
+          if (removedSet.has(prefixId)) return;
           const rest = key.substring(sepIdx);
-          const mappedId = idMap[prefixId] || prefixId;
+          const mappedId = idMap?.[prefixId] || prefixId;
           nextCollapsedRelations[`${mappedId}${rest}`] = val;
         } else {
           nextCollapsedRelations[key] = val;
@@ -111,9 +125,9 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
     }
   }, [remapCharacterMetadata, uiState, updateUiState]);
 
-  const commitTrackerChanges = useCallback((nextChars, nextDefs = localDefObj, nextPresetId = currentPresetId, nextPresetName = currentPresetName, idMap = null, shouldPrune = false) => {
-    if (idMap && Object.keys(idMap).length > 0) {
-      applyIdRemapping(idMap);
+  const commitTrackerChanges = useCallback((nextChars, nextDefs = localDefObj, nextPresetId = currentPresetId, nextPresetName = currentPresetName, idMap = null, shouldPrune = false, removedIds = null) => {
+    if ((idMap && Object.keys(idMap).length > 0) || (Array.isArray(removedIds) && removedIds.length > 0)) {
+      applyIdRemapping(idMap, removedIds);
     }
 
     if (shouldPrune) {
@@ -150,21 +164,38 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
     commitTrackerChanges(reindexedChars, localDefObj, currentPresetId, currentPresetName, idMap, false);
   };
 
-  const handleNameChange = (id, newName) => {
+  const handleNameInputChange = (id, newName) => {
+    setLocalCharacters(prev => prev.map(c => (c.id === id ? { ...c, name: newName } : c)));
+  };
+
+  const handleNameCommit = (id, rawName) => {
     const targetChar = localCharacters.find(c => c.id === id);
-    const oldName = targetChar?.name || '';
-    const trimmedOld = oldName.trim();
-    const trimmedNew = newName.trim();
-    const canRenameRelations = Boolean(
-      trimmedOld &&
-      trimmedNew &&
-      trimmedOld !== trimmedNew &&
-      !localCharacters.some(c => c.id !== id && c.name?.trim().toLowerCase() === trimmedNew.toLowerCase())
+    if (!targetChar) return;
+    if (targetChar.syncedCardAvatar || targetChar.syncedCardType) return;
+
+    const oldName = committedNamesRef.current[id] ?? targetChar.name ?? '';
+    const trimmedOld = String(oldName).trim();
+    const trimmedNew = String(rawName ?? targetChar.name ?? '').trim();
+
+    if (!trimmedNew) {
+      setLocalCharacters(prev => prev.map(c => (c.id === id ? { ...c, name: oldName } : c)));
+      return;
+    }
+
+    const isDuplicate = localCharacters.some(
+      c => c.id !== id && c.name?.trim().toLowerCase() === trimmedNew.toLowerCase()
     );
+    if (isDuplicate) {
+      alert(`The character name "${trimmedNew}" already exists. Duplicate names are not allowed.`);
+      setLocalCharacters(prev => prev.map(c => (c.id === id ? { ...c, name: oldName } : c)));
+      return;
+    }
+
+    const canRenameRelations = Boolean(trimmedOld && trimmedOld !== trimmedNew);
 
     const newChars = localCharacters.map(c => {
       if (c.id === id) {
-        return { ...c, name: newName };
+        return { ...c, name: trimmedNew };
       }
       if (canRenameRelations && c.relations && typeof c.relations === 'object' && c.relations[trimmedOld] !== undefined) {
         const nextRelations = {};
@@ -198,6 +229,7 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
       }
     }
 
+    committedNamesRef.current[id] = trimmedNew;
     setLocalCharacters(newChars);
     commitTrackerChanges(newChars, localDefObj, currentPresetId, currentPresetName, null, false);
   };
@@ -211,7 +243,7 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
       const filteredChars = localCharacters.filter(c => c.id !== id);
       const { characters: reindexedChars, idMap } = reindexCharactersSequentially(filteredChars);
       setLocalCharacters(reindexedChars);
-      commitTrackerChanges(reindexedChars, localDefObj, currentPresetId, currentPresetName, idMap, true);
+      commitTrackerChanges(reindexedChars, localDefObj, currentPresetId, currentPresetName, idMap, true, [id]);
     }
   };
 
@@ -654,7 +686,9 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
     >
       {activeTab === 'characters' && (
         <div className={styles.charListContainer}>
-          {localCharacters.map((char, index) => (
+          {localCharacters.map((char, index) => {
+            const isAnySyncActive = Boolean(char.syncedCardAvatar || char.syncedCardType);
+            return (
             <div key={char.id} className={styles.charItem}>
               <SortButtons
                 onMoveUp={() => handleMove(index, 'up')}
@@ -666,7 +700,10 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
                 type="text"
                 className={styles.nameInput}
                 value={char.name}
-                onChange={(e) => handleNameChange(char.id, e.target.value)}
+                disabled={isAnySyncActive}
+                title={isAnySyncActive ? "Name is managed by SillyTavern Card Sync" : "Edit Name"}
+                onChange={(e) => handleNameInputChange(char.id, e.target.value)}
+                onBlur={(e) => handleNameCommit(char.id, e.target.value)}
               />
               <div className={styles.actions}>
                 <button
@@ -693,7 +730,8 @@ export default function CharListEditor({ onClose, onOpenStatusEditor }) {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
           <button type="button" className="rpg-btn-dashed" onClick={handleAddCharacter}>
             + Add Character
           </button>

@@ -221,8 +221,10 @@ export function buildCharacterSpriteUrl(assetName, spriteFile = null, isFolder =
             return `/${cleanSprite}`.replace(/\/characters\/([^/]+)\.[a-zA-Z0-9]{2,5}\//i, '/characters/$1/');
         }
 
-        const filenameOnly = cleanSprite.split('/').pop().split('?')[0];
-        const finalFilename = hasImageExtension(filenameOnly) ? filenameOnly : `${filenameOnly}.png`;
+        const rawFilenameOnly = cleanSprite.split('/').pop().split('?')[0];
+        let decodedFilenameOnly = rawFilenameOnly;
+        try { decodedFilenameOnly = decodeURIComponent(rawFilenameOnly); } catch { /* keep raw filename */ }
+        const finalFilename = hasImageExtension(decodedFilenameOnly) ? decodedFilenameOnly : `${decodedFilenameOnly}.png`;
         return `/characters/${encodedFolder}/${encodeURIComponent(finalFilename)}`;
     }
 
@@ -284,9 +286,11 @@ export async function fetchSillyTavernSprites(assetName) {
 
                     if (typeof item === 'string') {
                         const trimmedItem = item.trim().replace(/\\/g, '/');
-                        const fileName = trimmedItem.split('/').pop().split('?')[0];
-                        path = `/characters/${encodedFolder}/${encodeURIComponent(fileName)}`;
-                        rawLabel = fileName.replace(/\.[^/.]+$/, '').trim();
+                        const rawItemFile = trimmedItem.split('/').pop().split('?')[0];
+                        let decodedItemFile = rawItemFile;
+                        try { decodedItemFile = decodeURIComponent(rawItemFile); } catch { /* keep raw filename */ }
+                        path = `/characters/${encodedFolder}/${encodeURIComponent(decodedItemFile)}`;
+                        rawLabel = decodedItemFile.replace(/\.[^/.]+$/, '').trim();
                     } else if (item && typeof item === 'object') {
                         rawLabel = item.label || item.name || '';
                         let rawPath = (item.path || item.imageSrc || item.url || '').trim().replace(/\\/g, '/');
@@ -299,14 +303,18 @@ export async function fetchSillyTavernSprites(assetName) {
                             rawPath = rawPath.replace(/\/characters\/([^/]+)\.[a-zA-Z0-9]{2,5}\//i, '/characters/$1/');
                             path = rawPath;
                         } else if (item.fileName) {
-                            path = `/characters/${encodedFolder}/${encodeURIComponent(item.fileName)}`;
+                            let decodedObjFile = item.fileName;
+                            try { decodedObjFile = decodeURIComponent(item.fileName); } catch { /* keep raw filename */ }
+                            path = `/characters/${encodedFolder}/${encodeURIComponent(decodedObjFile)}`;
                         }
                     }
 
                     if (!path || seenPaths.has(path)) continue;
                     seenPaths.add(path);
 
-                    const fileName = path.split('/').pop().split('?')[0];
+                    const rawFileName = path.split('/').pop().split('?')[0];
+                    let fileName = rawFileName;
+                    try { fileName = decodeURIComponent(rawFileName); } catch { /* keep raw filename */ }
                     const cleanLabel = (rawLabel || fileName.replace(/\.[^/.]+$/, '')).replace(/[-_]\d+$/, '').trim().toLowerCase();
 
                     uniqueSprites.push({

@@ -577,15 +577,13 @@ export default function RelationsTab({
                               onBlur={e => {
                                 const trimmed = e.target.value.trim();
                                 if (!trimmed) { e.target.value = mName; return; }
-                                const cleanId = trimmed.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
-                                const newId = cleanId || `NewMetric_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-                                if (newId !== mName) {
-                                  if ((data.values || {})[newId] !== undefined) {
+                                if (trimmed !== mName) {
+                                  if ((data.values || {})[trimmed] !== undefined) {
                                     alert(`Metric "${trimmed}" already exists.`);
                                     e.target.value = mName;
                                     return;
                                   }
-                                  handleUpdateRelations(targetName, 'renameMetric', { oldKey: mName, newKey: newId });
+                                  handleUpdateRelations(targetName, 'renameMetric', { oldKey: mName, newKey: trimmed });
                                 }
                               }}
                               className={styles.metricNameInput}
@@ -666,15 +664,13 @@ export default function RelationsTab({
                               onBlur={e => {
                                 const trimmed = e.target.value.trim();
                                 if (!trimmed) { e.target.value = tmName; return; }
-                                const cleanId = trimmed.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
-                                const newId = cleanId || `NewMetric_${Date.now()}`;
-                                if (newId !== tmName) {
-                                  if ((targetMetricsSource || {})[newId] !== undefined) {
+                                if (trimmed !== tmName) {
+                                  if ((targetMetricsSource || {})[trimmed] !== undefined) {
                                     alert(`Metric "${trimmed}" already exists.`);
                                     e.target.value = tmName;
                                     return;
                                   }
-                                  handleUpdateTargetRelation(targetName, 'renameMetric', { oldKey: tmName, newKey: newId });
+                                  handleUpdateTargetRelation(targetName, 'renameMetric', { oldKey: tmName, newKey: trimmed });
                                 }
                               }}
                               className={styles.metricNameInput}

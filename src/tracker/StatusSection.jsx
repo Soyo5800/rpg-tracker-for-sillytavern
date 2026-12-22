@@ -239,6 +239,7 @@ export default function StatusSection({ onOpenEditor, onOpenAssetManager }) {
                       {hasValidAvatar ? (
                         <>
                           <img
+                            key={liveAvatarUrl}
                             src={liveAvatarUrl}
                             alt={liveName}
                             className={styles.avatarImg}
@@ -248,7 +249,8 @@ export default function StatusSection({ onOpenEditor, onOpenAssetManager }) {
                               transform: `scale(${cropOffset.zoom})`
                             }}
                             onError={(e) => {
-                              if (fallbackAvatarUrl && e.target.src !== fallbackAvatarUrl) {
+                              if (fallbackAvatarUrl && !e.target.dataset.fallbackApplied) {
+                                e.target.dataset.fallbackApplied = '1';
                                 e.target.src = fallbackAvatarUrl;
                                 return;
                               }
@@ -291,9 +293,9 @@ export default function StatusSection({ onOpenEditor, onOpenAssetManager }) {
                   <div className={styles.gaugeGrid}>
                     {gaugeFields.map((item) => {
                       const rawValue = dynamicStatus[item.id];
-                      const currentValue = rawValue !== undefined ? rawValue : (item.max || 100);
+                      const maxLimit = item.max ?? 100;
+                      const currentValue = rawValue !== undefined ? rawValue : maxLimit;
                       const minLimit = item.min !== undefined && item.min !== null ? item.min : 0;
-                      const maxLimit = item.max || 100;
                       const range = maxLimit - minLimit || 1;
                       const ratio = Math.min(100, Math.max(0, ((Number(currentValue) - minLimit) / range) * 100));
                       const isConsumable = item.type === 'consumable';
@@ -334,7 +336,7 @@ export default function StatusSection({ onOpenEditor, onOpenAssetManager }) {
                                   handleValueChange(char.id, item.id, val === '' ? '' : Number(val));
                                 }}
                               />
-                              <span className={`${styles.gaugeMax} ${styles.gaugeMaxText}`}>/{item.max || 100}</span>
+                              <span className={`${styles.gaugeMax} ${styles.gaugeMaxText}`}>/{item.max ?? 100}</span>
                             </div>
                           </div>
                           <div className={`${styles.gaugeTrack} ${isDanger ? styles.dangerTrack : ''}`}>

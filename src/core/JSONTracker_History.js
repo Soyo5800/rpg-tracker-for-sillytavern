@@ -502,19 +502,19 @@ export async function manualPruneBackups(chat, keepCount = 10, saveChatFn = null
         if (!msg || typeof msg !== 'object') continue;
 
         const swipeId = resolveActiveSwipeId(msg);
-        const snap = extractTurnSnapshotData(msg);
-        const hasBackup = Boolean(
+        const hasMetadataBackup = Boolean(
             msg.swipe_info?.[swipeId]?.extra?.rpgTrackerData ||
-            (swipeId === 0 && msg.extra?.rpgTrackerData) ||
-            snap?.data
+            (swipeId === 0 && msg.extra?.rpgTrackerData)
         );
 
-        if (hasBackup) {
-            foundCount++;
+        if (hasMetadataBackup) {
             const isPinned = isTurnSnapshotPinned(msg, swipeId);
             if (isPinned) {
                 pinnedCount++;
-            } else if (keepCount >= 0 && foundCount > keepCount) {
+                continue;
+            }
+            foundCount++;
+            if (keepCount >= 0 && foundCount > keepCount) {
                 await deleteTurnSnapshot(chat, i, {
                     swipeId,
                     updateMessageFn,

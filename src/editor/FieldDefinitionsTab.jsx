@@ -166,10 +166,17 @@ export default function FieldDefinitionsTab({
 
   const handleRenameFieldUnified = (category, oldId, newNameRaw) => {
     const trimmed = newNameRaw.trim();
-    if (!trimmed || trimmed === oldId) return false;
+    if (!trimmed) return false;
 
-    const cleanNewId = trimmed.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+    const cleanNewId = category === 'status'
+      ? trimmed.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '')
+      : trimmed;
     if (!cleanNewId) return false;
+    if (category !== 'status' && cleanNewId === oldId) return false;
+    if (category === 'status' && cleanNewId === oldId) {
+      const target = uniqueFields.status.find(s => s.id === oldId);
+      if (target && target.name === trimmed) return false;
+    }
 
     // Duplicate identifier validation guards
     if (category === 'status') {

@@ -169,8 +169,8 @@ function relationsDelta(before = {}, after = {}) {
     for (const [target, relation] of Object.entries(after)) {
         const previous = before[target] || {};
         const fields = {};
-        if (has(relation, 'text') && relation.text !== previous.text) fields.description = relation.text;
-        if (has(relation, 'targetText') && relation.targetText !== previous.targetText) fields.targetDescription = relation.targetText;
+        if (has(relation, 'text') && (relation.text || '') !== (previous.text || '')) fields.description = relation.text;
+        if (has(relation, 'targetText') && (relation.targetText || '') !== (previous.targetText || '')) fields.targetDescription = relation.targetText;
         const metrics = metricDelta(previous.values, relation.values);
         const targetMetrics = metricDelta(previous.targetValues, relation.targetValues);
         if (Object.keys(metrics).length) fields.metrics = metrics;

@@ -210,11 +210,16 @@ export function reindexCharactersSequentially(characters = []) {
     return { characters: reindexed, idMap };
 }
 
-export function remapAssociatedMetadata(idMap, { settings = null, lockState = null, chatId = null, customAvatars = null } = {}) {
-    if (!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) {
+export function remapAssociatedMetadata(idMap, { settings = null, lockState = null, chatId = null, customAvatars = null, removedIds = null } = {}) {
+    const removedSet = removedIds
+        ? (removedIds instanceof Set ? removedIds : new Set(Array.isArray(removedIds) ? removedIds : [removedIds]))
+        : new Set();
+
+    if ((!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) && removedSet.size === 0) {
         return { settings, lockState, customAvatars };
     }
 
+    const safeMap = (idMap && typeof idMap === 'object') ? idMap : {};
     const nextSettings = settings ? JSON.parse(JSON.stringify(settings)) : null;
     const nextLocks = lockState ? JSON.parse(JSON.stringify(lockState)) : null;
     const nextCustomAvatars = customAvatars ? JSON.parse(JSON.stringify(customAvatars)) : null;
@@ -223,7 +228,8 @@ export function remapAssociatedMetadata(idMap, { settings = null, lockState = nu
         const originalSync = nextSettings.characterSyncs[chatId];
         const remappedSync = {};
         for (const [key, val] of Object.entries(originalSync)) {
-            const mappedKey = idMap[key] || key;
+            if (removedSet.has(key)) continue;
+            const mappedKey = safeMap[key] || key;
             remappedSync[mappedKey] = val;
         }
         nextSettings.characterSyncs[chatId] = remappedSync;
@@ -232,7 +238,8 @@ export function remapAssociatedMetadata(idMap, { settings = null, lockState = nu
     if (nextCustomAvatars && typeof nextCustomAvatars === 'object') {
         const remappedAvatars = {};
         for (const [key, val] of Object.entries(nextCustomAvatars)) {
-            const mappedKey = idMap[key] || key;
+            if (removedSet.has(key)) continue;
+            const mappedKey = safeMap[key] || key;
             remappedAvatars[mappedKey] = val;
         }
         Object.keys(nextCustomAvatars).forEach(k => delete nextCustomAvatars[k]);
@@ -242,7 +249,8 @@ export function remapAssociatedMetadata(idMap, { settings = null, lockState = nu
     if (nextLocks?.characters) {
         const remappedLocks = {};
         for (const [charId, record] of Object.entries(nextLocks.characters)) {
-            const mappedId = idMap[charId] || charId;
+            if (removedSet.has(charId)) continue;
+            const mappedId = safeMap[charId] || charId;
             const updatedRecord = record ? { ...record } : record;
             if (updatedRecord?.identity) {
                 updatedRecord.identity = {

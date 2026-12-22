@@ -6,6 +6,7 @@ import {
   DEFAULT_PROMPT_HEADER_MERGED,
   DEFAULT_PROMPT_FOOTER_MERGED,
   DEFAULT_READONLY_CONTEXT_HEADER,
+  DEFAULT_OUTPUT_ENFORCER,
   DEFAULT_OUTPUT_ENFORCER_SEP
 } from './PromptSchema.js';
 
@@ -223,7 +224,7 @@ export function buildExpressionRulesPrompt(trackerData) {
   if (lines.length === 0) return '';
 
   return `\n### CHARACTER EXPRESSION CONSTRAINTS\n` +
-    `Characters with expression tracking update their facial sprite dynamically. When a character's emotion or mood changes, output an "expression" field matching one of their allowed values exactly:\n` +
+    `Characters with expression tracking update their facial sprite dynamically. When a character's emotion or mood changes, output an "expression" field using one of their allowed values verbatim. Do NOT use modifiers, negations (e.g. "not angry"), synonyms, or unlisted words; if none match or the expression did not change, omit "expression":\n` +
     `${lines.join('\n')}\n`;
 }
 
@@ -274,9 +275,7 @@ export function getDynamicSchemaExample(trackerData, forcePlayer = null, promptS
   }
 
   if (activeChar && isCharacterExpressionActive(activeChar)) {
-    const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-      ? window.SillyTavern.getContext()
-      : null;
+    const ctx = getRPGContext();
     const customMeta = ctx?.chatMetadata?.rpgCustomAvatars?.[activeChar.id] || {};
     const available = (Array.isArray(activeChar.availableSprites) && activeChar.availableSprites.length > 0)
       ? activeChar.availableSprites
@@ -943,15 +942,4 @@ export function buildManualUpdatePrompts(trackerData, headerPrompt = '', footerP
   ].filter(part => part && part.trim() !== '').join('\n\n');
 
   return { systemPrompt, instructionPrompt };
-}
-
-/**
- * Builds standalone update prompt specifically for quiet prompt manual updates and character generation.
- */
-export function buildUpdatePromptWrapper(trackerData, headerPrompt = '', footerPrompt = '', forcePlayer = null, promptSettings = null) {
-  const promptConfig = resolvePromptConfig(promptSettings, trackerData);
-  const { systemPrompt } = buildManualUpdatePrompts(trackerData, headerPrompt, footerPrompt, forcePlayer, promptConfig);
-  const enforcer = resolveManualEnforcer(promptConfig);
-
-  return [systemPrompt, enforcer].filter(part => part && part.trim() !== '').join('\n\n');
 }

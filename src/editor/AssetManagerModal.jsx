@@ -60,6 +60,7 @@ export default function AssetManagerModal({ charId, onClose }) {
 
   // Refs for tracking mutable states without triggering scan re-runs
   const initialScanDoneRef = useRef(false);
+  const lastLoadedFolderRef = useRef(savedMeta.assetName && savedMeta.isFolder !== false ? savedMeta.assetName : '');
   const selectedSpriteRef = useRef(selectedSprite);
   selectedSpriteRef.current = selectedSprite;
   const availableSpritesRef = useRef(availableSprites);
@@ -94,6 +95,7 @@ export default function AssetManagerModal({ charId, onClose }) {
         setSprites(singleList);
         setSelectedSprite(filename);
         setAvailableSprites([filename]);
+        lastLoadedFolderRef.current = '';
 
         if (exists) {
           setStatusNotice(`Single character image verified: ${filename}`);
@@ -122,10 +124,11 @@ export default function AssetManagerModal({ charId, onClose }) {
           setSelectedSprite(nextSelected);
         }
 
-        const isConfiguredForThisFolder = Boolean(savedMeta.assetName && savedMeta.assetName === folderName);
-        if (!isConfiguredForThisFolder && (!availableSpritesRef.current || availableSpritesRef.current.length === 0)) {
+        const isSameFolder = Boolean(lastLoadedFolderRef.current && lastLoadedFolderRef.current === folderName);
+        if (!isSameFolder) {
           setAvailableSprites(fetchedSprites.map(s => s.fileName || s.label));
         }
+        lastLoadedFolderRef.current = folderName;
 
         setStatusNotice(`Directory detected: Found ${fetchedSprites.length} sprite asset(s).`);
       } else {
@@ -306,13 +309,13 @@ export default function AssetManagerModal({ charId, onClose }) {
     let finalSelected = isFolder ? (selectedSprite || null) : null;
 
     if (isFolder) {
-      if (enableExpression && availableSprites.length > 0) {
-        if (!finalSelected || !availableSprites.includes(finalSelected)) {
+      if (!finalSelected) {
+        if (enableExpression && availableSprites.length > 0) {
           finalSelected = availableSprites[0];
+        } else if (sprites.length > 0) {
+          const neutral = findNeutralSprite(sprites);
+          finalSelected = neutral ? (neutral.fileName || neutral.label) : (sprites[0].fileName || sprites[0].label);
         }
-      } else if (!finalSelected && sprites.length > 0) {
-        const neutral = findNeutralSprite(sprites);
-        finalSelected = neutral ? (neutral.fileName || neutral.label) : (sprites[0].fileName || sprites[0].label);
       }
     } else if (!isFolder && sprites.length > 0) {
       finalSelected = sprites[0].fileName;

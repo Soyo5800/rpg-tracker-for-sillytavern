@@ -352,10 +352,18 @@ export function RPGControlProvider({ children }) {
     setCustomAvatars(nextCustom);
   }, []);
 
-  const remapCharacterMetadata = useCallback((idMap) => {
-    if (!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) return;
+  const remapCharacterMetadata = useCallback((idMap, removedIds = null) => {
+    const hasRemoved = removedIds && (Array.isArray(removedIds) ? removedIds.length > 0 : (removedIds instanceof Set ? removedIds.size > 0 : Boolean(removedIds)));
+    if ((!idMap || typeof idMap !== 'object' || Object.keys(idMap).length === 0) && !hasRemoved) return;
 
-    setActiveVisualCharId(prev => (prev && idMap[prev]) ? idMap[prev] : prev);
+    setActiveVisualCharId(prev => {
+      if (!prev) return prev;
+      const removedSet = removedIds
+        ? (removedIds instanceof Set ? removedIds : new Set(Array.isArray(removedIds) ? removedIds : [removedIds]))
+        : new Set();
+      if (removedSet.has(prev)) return null;
+      return idMap?.[prev] || prev;
+    });
 
     const context = getRPGContext() || {};
     const chatId = context.chatId;
@@ -366,7 +374,8 @@ export function RPGControlProvider({ children }) {
       settings: settingsRef.current,
       lockState: currentLocks,
       chatId,
-      customAvatars: currentCustom
+      customAvatars: currentCustom,
+      removedIds
     });
 
     if (nextSettings) {
@@ -425,7 +434,7 @@ export function RPGControlProvider({ children }) {
       if (isUnsync) {
         delete nextSyncs[chatId][charId];
 
-        const activeChar = (trackerData.characters || []).find(c => c.id === charId);
+        const activeChar = (trackerDataRef.current?.characters || []).find(c => c.id === charId);
         const activeName = activeChar?.name ? activeChar.name.trim().toLowerCase() : '';
 
         if (activeName) {
@@ -679,6 +688,19 @@ export function RPGControlProvider({ children }) {
             window.RPGBridge.refreshPrompts(nextData);
           }
           setTrackerData(nextData);
+        } else {
+          const cleanDefault = sanitizeTrackerData(getDefaultTrackerData());
+          const context = getRPGContext() || {};
+          if (Array.isArray(cleanDefault.characters)) {
+            hydrateCharacterMetadata(cleanDefault.characters, context, settingsRef.current);
+          }
+          trackerDataRef.current = cleanDefault;
+          window.RPGBridge.currentTrackerData = cleanDefault;
+          if (typeof window.RPGBridge.refreshPrompts === 'function' && settingsRef.current.enabled !== false) {
+            window.RPGBridge.refreshPrompts(cleanDefault);
+          }
+          setActiveVisualCharId(null);
+          setTrackerData(cleanDefault);
         }
       }
     };

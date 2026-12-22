@@ -48,7 +48,8 @@ export default function VisualStage() {
         className={styles.stageImage}
         draggable={false}
         onError={(e) => {
-          if (fallbackAvatarUrl && e.target.src !== fallbackAvatarUrl) {
+          if (fallbackAvatarUrl && !e.target.dataset.fallbackApplied) {
+            e.target.dataset.fallbackApplied = '1';
             e.target.src = fallbackAvatarUrl;
             return;
           }

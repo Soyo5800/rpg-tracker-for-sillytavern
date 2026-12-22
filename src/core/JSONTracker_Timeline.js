@@ -59,9 +59,9 @@ export function defensiveMerge(masterSchema, backupData) {
                         : (cleanMasterChar.name || cleanBackupChar.name || 'Character');
 
                     let effectiveStatusSchema = [];
-                    if (Array.isArray(cleanBackupChar.statusSchema) && cleanBackupChar.statusSchema.length > 0) {
+                    if (Array.isArray(cleanBackupChar.statusSchema)) {
                         effectiveStatusSchema = cleanBackupChar.statusSchema;
-                    } else if (Array.isArray(cleanMasterChar.statusSchema) && cleanMasterChar.statusSchema.length > 0) {
+                    } else if (Array.isArray(cleanMasterChar.statusSchema)) {
                         effectiveStatusSchema = cleanMasterChar.statusSchema;
                     } else {
                         effectiveStatusSchema = JSON.parse(JSON.stringify(DEFAULT_STATUS_SCHEMAS));
@@ -117,7 +117,9 @@ export function defensiveMerge(masterSchema, backupData) {
                         id: effectiveId,
                         name: effectiveName,
                         statusSchema: effectiveStatusSchema,
-                        status: { ...(cleanMasterChar.status || DEFAULT_STATUS), ...(cleanBackupChar.status || {}) },
+                        status: (cleanBackupChar.status && typeof cleanBackupChar.status === 'object')
+                            ? { ...cleanBackupChar.status }
+                            : { ...(cleanMasterChar.status || DEFAULT_STATUS) },
                         profile: effectiveProfile,
                         profileLocks: effectiveProfileLocks,
                         profileInjects: effectiveProfileInjects,
@@ -369,20 +371,49 @@ function rehydrateCore(chat, isAsync) {
         }
     };
 
+    const isSystemOrTrackerNotice = (message) => {
+        if (!message || typeof message !== 'object') return false;
+        if (message.is_system === true || message.extra?.is_system === true || message.extra?.type === 'system') return true;
+        if (typeof message.mes === 'string' && message.mes.startsWith('[RPG Tracker]')) return true;
+        return false;
+    };
+
+    const shouldSkipNotice = (message, seenRealMessageAfterBase) => (
+        // Quiet-update notices store their snapshot on the preceding real message.
+        // Skip replaying them directly after that snapshot so manual edits aren't overwritten on reload.
+        baseIndex !== -1 && isSystemOrTrackerNotice(message) && !seenRealMessageAfterBase
+    );
+
     if (isAsync) {
         return (async () => {
+            let seenRealMessageAfterBase = false;
             for (let i = baseIndex + 1; i < chat.length; i++) {
                 if (i % 15 === 0) {
                     await new Promise(resolve => setTimeout(resolve, 0));
                 }
-                applyTurnDelta(chat[i]);
+                const message = chat[i];
+                if (shouldSkipNotice(message, seenRealMessageAfterBase)) {
+                    continue;
+                }
+                if (!isSystemOrTrackerNotice(message)) {
+                    seenRealMessageAfterBase = true;
+                }
+                applyTurnDelta(message);
             }
             return anyUpdateApplied ? sanitizeTrackerData(accumulatedData) : null;
         })();
     }
 
+    let seenRealMessageAfterBase = false;
     for (let i = baseIndex + 1; i < chat.length; i++) {
-        applyTurnDelta(chat[i]);
+        const message = chat[i];
+        if (shouldSkipNotice(message, seenRealMessageAfterBase)) {
+            continue;
+        }
+        if (!isSystemOrTrackerNotice(message)) {
+            seenRealMessageAfterBase = true;
+        }
+        applyTurnDelta(message);
     }
     return anyUpdateApplied ? sanitizeTrackerData(accumulatedData) : null;
 }

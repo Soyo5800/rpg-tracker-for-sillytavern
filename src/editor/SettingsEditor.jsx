@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRPG } from '../core/RPGControl';
 import styles from './SettingsEditor.module.css';
 import { ToggleSwitch } from '../utils';
@@ -87,7 +87,12 @@ export default function SettingsEditor({ onClose }) {
     }
   };
 
+  const initializedRef = useRef(false);
+
   useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
     setLocalUpdateMode(settings.updateMode || 'merged');
     setLocalUseCustomModel(settings.useCustomModel || false);
     setLocalCustomModel(settings.customModel || '');

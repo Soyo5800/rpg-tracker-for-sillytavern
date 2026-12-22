@@ -17,31 +17,6 @@ const IGNORED_CHAR_KEYS = new Set([
 
 const EXPRESSION_KEYS = new Set(['expression', 'emotion', 'mood']);
 
-/**
- * Bidirectional emotion synonym mapping table.
- */
-const EMOTION_SYNONYMS = {
-  joy: ['happy', 'smile', 'smiling', 'grin', 'cheerful', 'pleased', 'glad', 'delighted', 'laugh', 'laughing'],
-  happy: ['joy', 'smile', 'smiling', 'grin', 'cheerful', 'pleased', 'glad'],
-  smile: ['joy', 'happy', 'smiling', 'grin', 'cheerful'],
-  anger: ['angry', 'mad', 'furious', 'rage', 'annoyed', 'irritated', 'grumpy'],
-  angry: ['anger', 'mad', 'furious', 'rage', 'annoyed', 'irritated'],
-  sadness: ['sad', 'unhappy', 'depressed', 'crying', 'cry', 'tearful', 'grief', 'sorrow'],
-  sad: ['sadness', 'unhappy', 'depressed', 'crying', 'cry', 'tearful', 'grief'],
-  surprise: ['surprised', 'shocked', 'astonished', 'amazed', 'gasp'],
-  surprised: ['surprise', 'shocked', 'astonished', 'amazed'],
-  fear: ['scared', 'frightened', 'terrified', 'afraid', 'panicked'],
-  scared: ['fear', 'frightened', 'terrified', 'afraid'],
-  embarrassment: ['embarrassed', 'blush', 'blushing', 'shy', 'flustered', 'ashamed'],
-  embarrassed: ['embarrassment', 'blush', 'blushing', 'shy', 'flustered'],
-  blush: ['embarrassment', 'embarrassed', 'blushing', 'shy', 'flustered'],
-  neutral: ['normal', 'default', 'idle', 'calm', 'blank', 'base'],
-  love: ['loving', 'affection', 'enamored', 'heart_eyes', 'fond'],
-  disgust: ['disgusted', 'gross', 'repulsed', 'revolted'],
-  curiosity: ['curious', 'interested', 'inquisitive', 'wondering'],
-  confusion: ['confused', 'puzzled', 'perplexed', 'questioning']
-};
-
 function isPlaceholderValue(val) {
   if (typeof val === 'string' && val.toLowerCase().includes('<new_value')) return true;
   return false;
@@ -113,7 +88,13 @@ function mergeWorldState(currentWorldState, rawUpdates, worldStateLocks) {
       }
       const cleanEvt = { id: newEvt.id, name: newEvt.name, desc: newEvt.desc };
       if (index !== -1) {
-        mergedEvents[index] = { ...mergedEvents[index], ...cleanEvt };
+        const existingEvt = mergedEvents[index];
+        mergedEvents[index] = {
+          ...existingEvt,
+          id: existingEvt.id || cleanEvt.id,
+          name: cleanEvt.name || existingEvt.name || '',
+          desc: cleanEvt.desc || existingEvt.desc || ''
+        };
       } else {
         mergedEvents.push(cleanEvt);
       }
@@ -280,46 +261,11 @@ function mergeCharacterExpression(char, rawExpression) {
     return raw.replace(/\.[a-zA-Z0-9]{2,5}$/, '').replace(/[-_]\d+$/, '').trim().toLowerCase();
   };
 
-  // 1. Exact clean label or filename match
+  // Exact clean label or filename match only; keep existing sprite when unmatched
   for (const item of available) {
     if (getCleanItemLabel(item) === candidate) {
       matched = typeof item === 'string' ? item : (item.fileName || item.label);
       break;
-    }
-  }
-
-  // 2. Emotion synonym dictionary forward matching
-  if (!matched) {
-    const synonyms = EMOTION_SYNONYMS[candidate] || [];
-    for (const item of available) {
-      const clean = getCleanItemLabel(item);
-      if (synonyms.includes(clean)) {
-        matched = typeof item === 'string' ? item : (item.fileName || item.label);
-        break;
-      }
-    }
-  }
-
-  // 3. Emotion synonym dictionary reverse matching
-  if (!matched) {
-    for (const item of available) {
-      const clean = getCleanItemLabel(item);
-      const spriteSynonyms = EMOTION_SYNONYMS[clean] || [];
-      if (spriteSynonyms.includes(candidate)) {
-        matched = typeof item === 'string' ? item : (item.fileName || item.label);
-        break;
-      }
-    }
-  }
-
-  // 4. Substring containment match
-  if (!matched) {
-    for (const item of available) {
-      const clean = getCleanItemLabel(item);
-      if (clean && (clean.includes(candidate) || candidate.includes(clean))) {
-        matched = typeof item === 'string' ? item : (item.fileName || item.label);
-        break;
-      }
     }
   }
 
@@ -346,9 +292,11 @@ function mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatus
 
     Object.entries(statusUpdates).forEach(([patchKey, rawPatchVal]) => {
       if (isPlaceholderValue(rawPatchVal)) return;
-      if (EXPRESSION_KEYS.has(patchKey.toLowerCase())) return;
 
+      const normalizedPatchKey = patchKey.trim().toLowerCase();
       const resolved = resolveStatusField(patchKey, rawPatchVal, statusSchema);
+      // Only skip sprite expression aliases when the character does not define that status field
+      if (!resolved.matchedSchema && EXPRESSION_KEYS.has(normalizedPatchKey)) return;
       nextStatusSchema.push({
         id: resolved.id,
         name: resolved.name,
@@ -384,7 +332,6 @@ function mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatus
 
     Object.entries(statusUpdates).forEach(([patchKey, rawPatchVal]) => {
       if (isPlaceholderValue(rawPatchVal)) return;
-      if (EXPRESSION_KEYS.has(patchKey.toLowerCase())) return;
 
       const resolved = resolveStatusField(patchKey, rawPatchVal, statusSchema);
 
@@ -410,12 +357,12 @@ function mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatus
   }
 }
 
-function mergeCharacterProfile(char, profileUpdates, updateType) {
+function mergeCharacterProfile(char, profileUpdates, updateType, allowCreateProfileField = false) {
   char.profileLocks = char.profileLocks || {};
   char.profile = char.profile || {};
 
   const actualKeys = {};
-  Object.keys(char.profile).forEach(k => actualKeys[k.toLowerCase()] = k);
+  Object.keys(char.profile).forEach(k => actualKeys[k.trim().toLowerCase()] = k);
 
   const safeStringify = (val) => {
     if (typeof val === 'object' && val !== null) {
@@ -427,10 +374,12 @@ function mergeCharacterProfile(char, profileUpdates, updateType) {
   const processProfilePatch = (targetProfile) => {
     Object.entries(profileUpdates).forEach(([pKey, pVal]) => {
       if (isPlaceholderValue(pVal)) return;
-      const lowerKey = pKey.toLowerCase();
-      if (EXPRESSION_KEYS.has(lowerKey)) return;
+      const lowerKey = pKey.trim().toLowerCase();
+      // Skip misplaced sprite expression aliases unless the character already defines that profile field or explicit creation is allowed
+      const existingKey = actualKeys[lowerKey];
+      if (!existingKey && !allowCreateProfileField && EXPRESSION_KEYS.has(lowerKey)) return;
 
-      const actualKey = actualKeys[lowerKey] || pKey;
+      const actualKey = existingKey || pKey;
 
       if (!char.profileLocks[actualKey] && pVal !== undefined && pVal !== null) {
         targetProfile[actualKey] = safeStringify(pVal);
@@ -672,7 +621,7 @@ function mergeCharacterQuests(char, rawQuestUpdates) {
 
     questUpdates.sideQuests.forEach(sq => {
       if (isPlaceholderValue(sq)) return;
-      let qName = 'Unknown', qDesc = '', isCompleted = false;
+      let qName = 'Unknown', qDesc = '', isCompleted = false, hasCompletionField = false;
 
       if (typeof sq === 'string') {
         qName = sq;
@@ -681,6 +630,7 @@ function mergeCharacterQuests(char, rawQuestUpdates) {
         qName = normSq.name || 'Unknown';
         qDesc = normSq.description || normSq.desc || '';
         const statusStr = String(normSq.status || '').toUpperCase();
+        hasCompletionField = (normSq.status !== undefined && !isPlaceholderValue(normSq.status)) || normSq.iscompleted !== undefined;
         isCompleted = statusStr === 'COMPLETED' || normSq.iscompleted === true || normSq.iscompleted === 'true';
       }
 
@@ -696,7 +646,7 @@ function mergeCharacterQuests(char, rawQuestUpdates) {
         if (!nextSides[matchedIdx].isLocked) {
           nextSides[matchedIdx].name = qName;
           if (qDesc) nextSides[matchedIdx].desc = qDesc;
-          nextSides[matchedIdx].isCompleted = isCompleted;
+          if (hasCompletionField) nextSides[matchedIdx].isCompleted = isCompleted;
         }
       } else {
         nextSides.push({
@@ -917,9 +867,7 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
       }
       const updates = normalizeKeys(rawUpdates);
 
-      const ctx = (typeof window !== 'undefined' && window.SillyTavern?.getContext)
-        ? window.SillyTavern.getContext()
-        : null;
+      const ctx = getRPGContext();
       const customMeta = ctx?.chatMetadata?.rpgCustomAvatars?.[char.id] || {};
       const isFolder = char.isFolder !== undefined ? Boolean(char.isFolder) : (customMeta.isFolder !== false);
 
@@ -931,19 +879,32 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
         ? normalizeKeys(updates.profile)
         : null;
 
+      const schemaKeys = new Set(
+        (char.statusSchema || []).flatMap(s => [
+          (s.id || '').toLowerCase().replace(/\s+/g, ''),
+          (s.name || '').toLowerCase().replace(/\s+/g, '')
+        ]).filter(Boolean)
+      );
+      const profileKeys = new Set(
+        Object.keys(char.profile || {}).map(k => k.trim().toLowerCase())
+      );
+
       const rawExpression = updates.expression
         ?? updates.emotion
         ?? updates.mood
-        ?? normStatus?.expression
-        ?? normStatus?.emotion
-        ?? normStatus?.mood
-        ?? normProfile?.expression
-        ?? normProfile?.emotion
-        ?? normProfile?.mood;
+        ?? (!schemaKeys.has('expression') ? normStatus?.expression : undefined)
+        ?? (!schemaKeys.has('emotion') ? normStatus?.emotion : undefined)
+        ?? (!schemaKeys.has('mood') ? normStatus?.mood : undefined)
+        ?? (!profileKeys.has('expression') ? normProfile?.expression : undefined)
+        ?? (!profileKeys.has('emotion') ? normProfile?.emotion : undefined)
+        ?? (!profileKeys.has('mood') ? normProfile?.mood : undefined);
 
       let statusUpdates = updates.status || updates.stats || null;
-      if (!statusUpdates && !updates.profile && !updates.relations && !updates.inventory && !updates.quests && rawExpression === undefined) {
-        statusUpdates = rawUpdates;
+      if (!statusUpdates && !updates.profile && !updates.relations && !updates.inventory && !updates.quests) {
+        const matchesExistingSchema = Object.keys(rawUpdates).some(k => schemaKeys.has(k.toLowerCase().replace(/\s+/g, '')));
+        if (rawExpression === undefined || matchesExistingSchema) {
+          statusUpdates = rawUpdates;
+        }
       }
 
       if (!isFolder) {
@@ -953,7 +914,7 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
 
         const effectiveAsset = char.assetName
           || customMeta.assetName
-          || (typeof char.syncedCardAvatar === 'string' ? char.syncedCardAvatar.replace(/\.[^/.]+$/, '') : char.name);
+          || (typeof char.syncedCardAvatar === 'string' ? char.syncedCardAvatar.replace(/\.[^/.]+$/, '') : null);
 
         if (effectiveAsset) {
           char.avatarUrl = buildCharacterSpriteUrl(effectiveAsset, null, false);
@@ -963,7 +924,7 @@ export function applyLLMPatch(trackerData, patch, isPlayer = false, updateType =
       }
 
       if (statusUpdates) mergeCharacterStatus(char, statusUpdates, updateType, allowCreateStatusField);
-      if (updates.profile) mergeCharacterProfile(char, updates.profile, updateType);
+      if (updates.profile) mergeCharacterProfile(char, updates.profile, updateType, allowCreateStatusField);
       if (char.activePlayer === true) {
         if (updates.inventory) mergeCharacterInventory(char, updates.inventory, updateType);
         if (updates.quests) mergeCharacterQuests(char, updates.quests);

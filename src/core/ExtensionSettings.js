@@ -51,8 +51,11 @@ export function cleanBase64FromSettings(settings) {
 }
 
 export function backupSettingsToLocalStorage(extensionName) {
-    if (extension_settings[extensionName]) {
+    if (!extension_settings[extensionName]) return;
+    try {
         localStorage.setItem(localStorageBackupKey, JSON.stringify(extension_settings[extensionName]));
+    } catch (e) {
+        console.warn("[RPG Tracker] Failed to back up settings to localStorage:", e);
     }
 }
 

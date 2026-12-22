@@ -15,7 +15,10 @@ export function registerContextInterceptor(extensionName) {
 
         const settings = window.RPGBridge?.latestSettings || extension_settings[extensionName] || extension_settings['rpg-tracker-for-sillytavern'] || {};
         const rawLimit = settings.contextMessageLimit;
-        const limit = (rawLimit !== undefined && rawLimit !== null && !isNaN(Number(rawLimit))) ? Math.max(0, Number(rawLimit)) : 4;
+        const parsedLimit = Number(rawLimit);
+        const limit = (rawLimit !== undefined && rawLimit !== null && !isNaN(parsedLimit) && parsedLimit >= 1)
+            ? Math.min(100, Math.floor(parsedLimit))
+            : 4;
 
         // Only preserve the trailing message when it is actually our quiet instruction prompt,
         // not a regular chat message or previous [RPG Tracker] system notice.

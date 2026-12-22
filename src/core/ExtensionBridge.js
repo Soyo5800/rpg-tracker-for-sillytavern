@@ -88,66 +88,72 @@ export function safeUpdateMessageBlock(index, messageObject) {
     }
 }
 
-let isSavingChat = false;
+let activeSavePromise = null;
 let hasQueuedSave = false;
 
 export async function safeSaveChat() {
-    try {
-        const context = typeof getContext === 'function' ? getContext() : {};
+    const context = typeof getContext === 'function' ? getContext() : {};
 
-        if (!context?.chatId || !Array.isArray(context?.chat)) {
-            return;
-        }
-
-        if (isSavingChat) {
-            hasQueuedSave = true;
-            return;
-        }
-
-        isSavingChat = true;
-
-        if (typeof window.is_chat_dirty !== 'undefined') {
-            window.is_chat_dirty = true;
-        }
-
-        const isGroup = Boolean(context?.groupId || window.selected_group);
-
-        if (isGroup) {
-            if (typeof window.saveGroupChat === 'function') {
-                await window.saveGroupChat();
-            } else {
-                const groupModule = await resolveGroupModule();
-                if (groupModule && typeof groupModule.saveGroupChat === 'function') {
-                    await groupModule.saveGroupChat();
-                } else if (typeof saveChat === 'function') {
-                    await saveChat();
-                } else if (typeof window.saveChat === 'function') {
-                    await window.saveChat();
-                } else if (typeof saveChatConditional === 'function') {
-                    await saveChatConditional();
-                }
-            }
-        } else {
-            if (typeof saveChat === 'function') {
-                await saveChat();
-            } else if (typeof window.saveChat === 'function') {
-                await window.saveChat();
-            } else if (typeof saveChatConditional === 'function') {
-                await saveChatConditional();
-            }
-        }
-    } catch (err) {
-        console.warn("[RPG Tracker] safeSaveChat failed:", err);
-    } finally {
-        isSavingChat = false;
-
-        if (hasQueuedSave) {
-            hasQueuedSave = false;
-            setTimeout(() => {
-                safeSaveChat();
-            }, 60);
-        }
+    if (!context?.chatId || !Array.isArray(context?.chat)) {
+        return;
     }
+
+    if (activeSavePromise) {
+        hasQueuedSave = true;
+        return activeSavePromise;
+    }
+
+    const runSaveLoop = async () => {
+        try {
+            do {
+                hasQueuedSave = false;
+                try {
+                    const freshContext = typeof getContext === 'function' ? getContext() : {};
+                    if (!freshContext?.chatId || !Array.isArray(freshContext?.chat)) {
+                        break;
+                    }
+
+                    if (typeof window.is_chat_dirty !== 'undefined') {
+                        window.is_chat_dirty = true;
+                    }
+
+                    const isGroup = Boolean(freshContext?.groupId || window.selected_group);
+
+                    if (isGroup) {
+                        if (typeof window.saveGroupChat === 'function') {
+                            await window.saveGroupChat();
+                        } else {
+                            const groupModule = await resolveGroupModule();
+                            if (groupModule && typeof groupModule.saveGroupChat === 'function') {
+                                await groupModule.saveGroupChat();
+                            } else if (typeof saveChat === 'function') {
+                                await saveChat();
+                            } else if (typeof window.saveChat === 'function') {
+                                await window.saveChat();
+                            } else if (typeof saveChatConditional === 'function') {
+                                await saveChatConditional();
+                            }
+                        }
+                    } else {
+                        if (typeof saveChat === 'function') {
+                            await saveChat();
+                        } else if (typeof window.saveChat === 'function') {
+                            await window.saveChat();
+                        } else if (typeof saveChatConditional === 'function') {
+                            await saveChatConditional();
+                        }
+                    }
+                } catch (err) {
+                    console.warn("[RPG Tracker] safeSaveChat failed:", err);
+                }
+            } while (hasQueuedSave);
+        } finally {
+            activeSavePromise = null;
+        }
+    };
+
+    activeSavePromise = runSaveLoop();
+    return activeSavePromise;
 }
 
 async function sendSystemNotice(text) {

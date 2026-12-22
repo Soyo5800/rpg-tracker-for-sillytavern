@@ -1071,13 +1071,17 @@ export default function InventoryTab({
                               item={item}
                               onCommit={updatedItem => {
                                 const storage = { ...(targetChar.inventory?.storage || {}) };
-                                storage[storageKey][idx] = updatedItem;
+                                const nextList = [...(storage[storageKey] || [])];
+                                nextList[idx] = updatedItem;
+                                storage[storageKey] = nextList;
                                 handleUpdateNestedField('inventory', 'storage', storage);
                               }}
                               onDelete={() => {
                                 if (window.confirm("Are you sure you want to delete this item from the container?")) {
                                   const storage = { ...(targetChar.inventory?.storage || {}) };
-                                  storage[storageKey].splice(idx, 1);
+                                  const nextList = [...(storage[storageKey] || [])];
+                                  nextList.splice(idx, 1);
+                                  storage[storageKey] = nextList;
                                   handleUpdateNestedField('inventory', 'storage', storage);
                                 }
                               }}

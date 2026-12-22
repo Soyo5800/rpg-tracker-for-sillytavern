@@ -323,11 +323,9 @@ export default function SnapshotModal() {
       const newTag = generateSnapshotTag(finalPayload);
       targetMsg.mes = `${cleanedBaseText}${newTag}`;
 
-      if (Array.isArray(targetMsg.swipes)) {
-        targetMsg.swipes = targetMsg.swipes.map((swipe, idx) => {
-          const cleanedSwipe = cleanAllMessageTrackerTags(swipe || '', { stripDelta: false });
-          return idx === swipeId ? `${cleanedSwipe}${newTag}` : cleanedSwipe;
-        });
+      if (Array.isArray(targetMsg.swipes) && swipeId >= 0 && swipeId < targetMsg.swipes.length) {
+        const cleanedSwipe = cleanAllMessageTrackerTags(targetMsg.swipes[swipeId] || '', { stripDelta: false });
+        targetMsg.swipes[swipeId] = `${cleanedSwipe}${newTag}`;
       }
 
       if (!Array.isArray(targetMsg.swipe_info)) {
@@ -340,8 +338,32 @@ export default function SnapshotModal() {
         targetMsg.swipe_info[swipeId].extra = {};
       }
 
-      const activeStateToStore = workingData
-        ? stripPromptSettings(sanitizeTrackerData(deepClone(workingData)))
+      // Ensure manual JSON edits in Preview tab are also synced into the stored snapshot state
+      let mergedWorkingData = workingData ? deepClone(workingData) : null;
+      if (mergedWorkingData && finalPayload && typeof finalPayload === 'object') {
+        if (finalPayload.world && typeof finalPayload.world === 'object') {
+          mergedWorkingData.worldState = {
+            ...(mergedWorkingData.worldState || {}),
+            ...finalPayload.world
+          };
+        }
+        if (finalPayload.chars && typeof finalPayload.chars === 'object' && Array.isArray(mergedWorkingData.characters)) {
+          Object.entries(finalPayload.chars).forEach(([cName, cData]) => {
+            if (!cData || typeof cData !== 'object') return;
+            const charObj = mergedWorkingData.characters.find(c => c.name === cName);
+            if (charObj) {
+              if (cData.status) charObj.status = { ...(charObj.status || {}), ...cData.status };
+              if (cData.profile) charObj.profile = { ...(charObj.profile || {}), ...cData.profile };
+              if (cData.relations) charObj.relations = { ...(charObj.relations || {}), ...cData.relations };
+              if (cData.inventory) charObj.inventory = { ...(charObj.inventory || {}), ...cData.inventory };
+              if (cData.quests) charObj.quests = { ...(charObj.quests || {}), ...cData.quests };
+            }
+          });
+        }
+      }
+
+      const activeStateToStore = mergedWorkingData
+        ? stripPromptSettings(sanitizeTrackerData(deepClone(mergedWorkingData)))
         : {};
 
       targetMsg.swipe_info[swipeId].extra.rpgTrackerData = activeStateToStore;
@@ -374,8 +396,8 @@ export default function SnapshotModal() {
       }
 
       const isLatestMessage = targetIndex === context.chat.length - 1;
-      if (isLatestMessage && !isPayloadEmpty && workingData) {
-        const sanitizedLiveState = sanitizeTrackerData(deepClone(workingData));
+      if (isLatestMessage && !isPayloadEmpty && mergedWorkingData) {
+        const sanitizedLiveState = sanitizeTrackerData(deepClone(mergedWorkingData));
         window.RPGBridge.currentTrackerData = sanitizedLiveState;
         if (typeof window.RPGBridge.recordChatLocks === 'function') {
           window.RPGBridge.recordChatLocks(sanitizedLiveState);
@@ -387,8 +409,8 @@ export default function SnapshotModal() {
 
       if (typeof window.RPGBridge.syncFromHistoryOrMeta === 'function') {
         await window.RPGBridge.syncFromHistoryOrMeta();
-      } else if (isLatestMessage && typeof window.RPGBridge.syncChatData === 'function' && !isPayloadEmpty && workingData) {
-        const sanitizedLiveState = sanitizeTrackerData(deepClone(workingData));
+      } else if (isLatestMessage && typeof window.RPGBridge.syncChatData === 'function' && !isPayloadEmpty && mergedWorkingData) {
+        const sanitizedLiveState = sanitizeTrackerData(deepClone(mergedWorkingData));
         window.RPGBridge.currentTrackerData = sanitizedLiveState;
         window.RPGBridge.syncChatData(sanitizedLiveState);
       }

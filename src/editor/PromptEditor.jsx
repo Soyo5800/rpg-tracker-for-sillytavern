@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRPG } from '../core/RPGControl';
 import styles from './PromptEditor.module.css';
 import {
@@ -87,7 +87,12 @@ export default function PromptEditor({ onClose }) {
     ? trackerData.characters
     : getDefaultCharacters();
 
+  const initializedRef = useRef(false);
+
   useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
     const src = promptSettings || trackerData || {};
 
     setLocalMergedHeader(src.systemPromptHeader_merged ?? DEFAULT_PROMPT_HEADER_MERGED);
