@@ -4,6 +4,13 @@ All notable changes and updates to the RPG Tracker extension are documented in t
 
 ---
 
+## v1.3.3 Update
+
+* Fixed expression-keyword status/profile updates (Mood, Emotion, Expression), exact sprite matching, and manual sprite selection handling.
+* Fixed several save, history rollback, snapshot, and editor stability bugs.
+
+---
+
 ## v1.3.2 Update
 
 * Added **World Info Triggers** in the World tab (chat-scoped, scan-only trigger keywords that activate lorebook entries without adding tokens to the AI prompt). Both **World Info Triggers** and **World Events** are now collapsible.
